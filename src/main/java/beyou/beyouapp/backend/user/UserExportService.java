@@ -747,6 +747,8 @@ public class UserExportService {
             map.put("content", m.getContent());
             // A picture the tutor drew with an answer, as the spec the app draws it from.
             map.put("diagram", DiagramJson.read(m.getDiagram()).orElse(null));
+            // The book passage a question was asked about, or null.
+            map.put("passage", beyou.beyouapp.backend.domain.notebook.study.PassageJson.read(m.getPassage()).orElse(null));
             map.put("at", m.getCreatedAt());
             return map;
         }).toList());

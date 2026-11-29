@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 
 import beyou.beyouapp.backend.domain.notebook.NotebookPage;
 import beyou.beyouapp.backend.domain.notebook.ai.dto.CitationDTO;
+import beyou.beyouapp.backend.domain.notebook.ai.dto.PassageRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.source.NotebookRetriever;
 import beyou.beyouapp.backend.domain.notebook.source.NotebookSource;
 import beyou.beyouapp.backend.domain.notebook.source.NotebookSourceService;
@@ -37,6 +38,11 @@ import lombok.RequiredArgsConstructor;
  * {@link NotebookRetriever} over the sources this page may read. Notes go first: they are what
  * the person wrote, and an answer that agrees with them is the one that sticks.
  *
+ * <p>A question asked about a passage selected in the book reader pins that book's chunks around
+ * the selection first ({@link #PINNED_PAGES} pages either side, the ones sharing the most words
+ * with the selection ahead), so the answer's citations land on the book and the page the person
+ * is reading. The usual retrieval for the question fills what is left of the same cap.
+ *
  * <p>Numbers are assigned here and nowhere else, and {@link #citations} drops any number the model
  * wrote that is not in the list. A citation the reader cannot open is worse than none.
  */
@@ -47,11 +53,14 @@ public class StudyContextBuilder {
     static final int SOURCE_PASSAGES = 6;
     static final int PAGE_PASSAGES = 3;
     static final int MAX_PASSAGE_CHARS = 1500;
+    /** Pages either side of a selected passage whose chunks are pinned ahead of retrieval. */
+    static final int PINNED_PAGES = 1;
     private static final Pattern MARKER = Pattern.compile("\\[(\\d+(?:\\s*,\\s*\\d+)*)\\]");
 
     private final NotebookSourceService sourceService;
     private final NotebookRetriever retriever;
     private final StudyScopes scopes;
+    private final SourceChunkStore chunkStore;
 
     /**
      * @param goal what the person set out to get from studying the page (the study room's setup),
@@ -85,17 +94,25 @@ public class StudyContextBuilder {
 
     /** Passages for a question asked on {@code page}. */
     public Context forQuestion(User user, NotebookPage page, String question) {
-        return build(user, page, question, false);
+        return build(user, page, question, false, null);
+    }
+
+    /**
+     * Passages for a question about a passage of a book. The caller has already checked that the
+     * book is the person's and in this page's scope; {@code passage} may be null.
+     */
+    public Context forQuestion(User user, NotebookPage page, String question, PassageRequestDTO passage) {
+        return build(user, page, question, false, passage);
     }
 
     /** Passages for a task about the page as a whole (a summary, a quiz): no question to rank by. */
     public Context forPage(User user, NotebookPage page) {
         String text = page.getContentText() == null ? "" : page.getContentText();
         String query = page.getTitle() + " " + text.substring(0, Math.min(500, text.length()));
-        return build(user, page, query, true);
+        return build(user, page, query, true, null);
     }
 
-    private Context build(User user, NotebookPage page, String query, boolean wholePage) {
+    private Context build(User user, NotebookPage page, String query, boolean wholePage, PassageRequestDTO passage) {
         List<Passage> passages = new ArrayList<>();
         Set<String> tokens = tokens(query);
 
@@ -120,9 +137,25 @@ public class StudyContextBuilder {
         }
 
         List<NotebookSource> sources = sourceService.readable(user, page.getId());
-        Map<UUID, NotebookSource> byId = sourceService.byId(sources);
-        for (SourceChunkStore.StoredChunk chunk :
-                retriever.retrieve(NotebookSourceService.ids(sources), query, SOURCE_PASSAGES)) {
+        Map<UUID, NotebookSource> byId = new HashMap<>(sourceService.byId(sources));
+        List<SourceChunkStore.StoredChunk> chosen = new ArrayList<>();
+        if (passage != null) {
+            chosen.addAll(pinned(passage));
+            // The selected book may be switched off or still being completed, and the person
+            // asked about it anyway: its title is needed to label the pinned chunks.
+            if (!chosen.isEmpty() && !byId.containsKey(passage.sourceId())) {
+                sourceService.byIdForUser(user, passage.sourceId()).ifPresent(s -> byId.put(s.getId(), s));
+            }
+        }
+        Set<UUID> seen = chosen.stream().map(SourceChunkStore.StoredChunk::id).collect(Collectors.toSet());
+        if (chosen.size() < SOURCE_PASSAGES) {
+            for (SourceChunkStore.StoredChunk chunk :
+                    retriever.retrieve(NotebookSourceService.ids(sources), query, SOURCE_PASSAGES)) {
+                if (chosen.size() >= SOURCE_PASSAGES) break;
+                if (seen.add(chunk.id())) chosen.add(chunk);
+            }
+        }
+        for (SourceChunkStore.StoredChunk chunk : chosen) {
             NotebookSource source = byId.get(chunk.sourceId());
             if (source == null) continue;
             String label = source.getTitle() + " (" + source.getKind().name().toLowerCase(Locale.ROOT)
@@ -131,6 +164,23 @@ public class StudyContextBuilder {
                     label, chunk.pageNumber(), cap(chunk.content())));
         }
         return new Context(passages, page.getStudyGoal());
+    }
+
+    /**
+     * The chunks of the selected book on the selection's page and {@link #PINNED_PAGES} either side,
+     * at most {@link #SOURCE_PASSAGES}: those sharing the most words with the selection first, then
+     * the nearest to its page, then reading order.
+     */
+    List<SourceChunkStore.StoredChunk> pinned(PassageRequestDTO passage) {
+        int page = passage.pageNumber();
+        Set<String> quoted = tokens(passage.text());
+        return chunkStore.byPages(passage.sourceId(), Math.max(1, page - PINNED_PAGES), page + PINNED_PAGES).stream()
+                .sorted(Comparator
+                        .comparingInt((SourceChunkStore.StoredChunk c) -> -overlap(quoted, c.content()))
+                        .thenComparingInt(c -> Math.abs((c.pageNumber() == null ? page : c.pageNumber()) - page))
+                        .thenComparingInt(SourceChunkStore.StoredChunk::ordinal))
+                .limit(SOURCE_PASSAGES)
+                .toList();
     }
 
     /**
