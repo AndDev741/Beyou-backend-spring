@@ -354,9 +354,11 @@ public class NotebookPageService {
     }
 
     /**
-     * "Save to page": markdown and a diagram from the study room or the assistant, appended to the
-     * document as blocks, markdown first. The diagram is cleaned here, on the one path every
-     * append takes, so neither client nor the assistant can store one the editors cannot draw.
+     * "Save to page": markdown and a diagram from the study room or the assistant, and a book quote
+     * from the reader ("To notes"), appended to the document as blocks in that order. The diagram
+     * is cleaned here, on the one path every append takes, so neither client nor the assistant can
+     * store one the editors cannot draw. A quote's book must be one of the person's sources; its
+     * title is taken from the source, not from the client.
      */
     @Transactional
     public PageResponseDTO append(User user, UUID pageId, AppendRequestDTO request) {
@@ -365,10 +367,19 @@ public class NotebookPageService {
         DiagramSpec diagram = request.diagram() == null ? null : DiagramSanitizer.clean(request.diagram())
                 .orElseThrow(() -> new BusinessException(ErrorKey.INVALID_REQUEST,
                         "A diagram needs at least two nodes with a label"));
-        if (markdown == null && diagram == null) {
-            throw new BusinessException(ErrorKey.INVALID_REQUEST, "Send markdown, a diagram, or both");
+        MarkdownBlocks.BookQuote quote = null;
+        if (request.bookQuote() != null) {
+            var source = ownership.source(user.getId(), request.bookQuote().sourceId());
+            var color = request.bookQuote().color() == null
+                    ? beyou.beyouapp.backend.domain.notebook.book.HighlightColor.YELLOW : request.bookQuote().color();
+            quote = new MarkdownBlocks.BookQuote(source.getId(), request.bookQuote().pageNumber(), color.name(),
+                    source.getTitle(), request.bookQuote().text());
         }
-        rewriteContent(pageId, existing -> MarkdownBlocks.append(existing, markdown, diagram));
+        if (markdown == null && diagram == null && quote == null) {
+            throw new BusinessException(ErrorKey.INVALID_REQUEST, "Send markdown, a diagram or a book quote");
+        }
+        MarkdownBlocks.BookQuote bookQuote = quote;
+        rewriteContent(pageId, existing -> MarkdownBlocks.append(existing, markdown, diagram, bookQuote));
         return page(user, pageId, false);
     }
 

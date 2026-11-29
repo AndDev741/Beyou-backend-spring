@@ -22,6 +22,9 @@ import tools.jackson.databind.json.JsonMapper;
  * line per node ({@code label: detail}, or the label alone) and its link labels, so a diagram is
  * found by search, read by the AI and carried by the export like any other text on the page.
  *
+ * <p>A book quote ({@link MarkdownBlocks#BOOK_QUOTE_BLOCK_TYPE}) is read by type too: its words are
+ * ordinary inline text, and a line with the book's title and page follows them, from its props.
+ *
  * <p>A document that does not parse yields an empty string rather than an error. The page is
  * still saved: losing the text the AI sees is better than losing what the person typed.
  */
@@ -68,6 +71,15 @@ public final class BlockText {
             blocks(block.get("children"), out);
             return;
         }
+        if (isType(block, MarkdownBlocks.BOOK_QUOTE_BLOCK_TYPE)) {
+            // The quote is ordinary inline text; where it came from is in props, read here so
+            // search and the AI know which book and page the words are from.
+            inline(block.get("content"), out);
+            out.append('\n');
+            bookReference(block.get("props"), out);
+            blocks(block.get("children"), out);
+            return;
+        }
         int before = out.length();
         inline(block.get("content"), out);
         if (out.length() > before) {
@@ -77,8 +89,24 @@ public final class BlockText {
     }
 
     private static boolean isDiagram(JsonNode block) {
+        return isType(block, MarkdownBlocks.DIAGRAM_BLOCK_TYPE);
+    }
+
+    private static boolean isType(JsonNode block, String wanted) {
         JsonNode type = block.get("type");
-        return type != null && type.isString() && MarkdownBlocks.DIAGRAM_BLOCK_TYPE.equals(type.asString());
+        return type != null && type.isString() && wanted.equals(type.asString());
+    }
+
+    /** "{bookTitle}, p. {pageNumber}" under a book quote, or nothing when the props say neither. */
+    private static void bookReference(JsonNode props, StringBuilder out) {
+        if (props == null || !props.isObject()) return;
+        String title = text(props.get("bookTitle"));
+        JsonNode page = props.get("pageNumber");
+        String pageText = page == null ? "" : page.isNumber() ? String.valueOf(page.asInt())
+                : page.isString() ? page.asString().strip() : "";
+        if (pageText.equals("0")) pageText = "";
+        if (title.isEmpty() && pageText.isEmpty()) return;
+        line(out, title.isEmpty() ? "p. " + pageText : pageText.isEmpty() ? title : title + ", p. " + pageText);
     }
 
     /** A diagram's words, from the spec in its props. A spec that does not parse contributes nothing. */

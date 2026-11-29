@@ -67,4 +67,16 @@ class BlockTextTest {
     private static String quoted(String json) {
         return tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(json);
     }
+
+    /** A book quote is read as its words, then the book and page its props name. */
+    @Test
+    void aBookQuoteIsReadWithItsBookAndPage() {
+        String doc = """
+                [{"type":"bookQuote","props":{"sourceId":"x","pageNumber":214,"color":"YELLOW","bookTitle":"TCP/IP Illustrated"},
+                  "content":[{"type":"text","text":"Slow start doubles the window.","styles":{}}],"children":[]},
+                 {"type":"paragraph","content":[{"type":"text","text":"After","styles":{}}]}]
+                """;
+
+        assertThat(BlockText.extract(doc)).isEqualTo("Slow start doubles the window.\nTCP/IP Illustrated, p. 214\nAfter");
+    }
 }
