@@ -20,7 +20,7 @@ class BookSearchExcerptTest {
         String excerpt = NotebookBookService.excerpt(chunk, "Congestion window");
 
         assertThat(excerpt).contains("congestion window halves").startsWith("…").endsWith("…");
-        assertThat(excerpt.length()).isLessThanOrEqualTo(NotebookBookService.EXCERPT_CHARS + 2);
+        assertThat(excerpt.length()).isLessThanOrEqualTo(NotebookBookService.EXCERPT_CHARS);
     }
 
     @Test

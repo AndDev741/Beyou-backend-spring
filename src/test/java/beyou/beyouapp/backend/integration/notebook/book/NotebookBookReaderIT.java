@@ -318,7 +318,7 @@ class NotebookBookReaderIT extends AbstractIntegrationTest {
 
         // Pages 2 and 6 say "doubles the congestion window"; 1 and 5 say "congestion" and "window" too.
         assertThat(hits).extracting(BookSearchHitDTO::pageNumber).containsExactly(1, 2, 5, 6);
-        assertThat(hits).allSatisfy(h -> assertThat(h.excerpt()).hasSizeLessThanOrEqualTo(302).containsIgnoringCase("congestion"));
+        assertThat(hits).allSatisfy(h -> assertThat(h.excerpt()).hasSizeLessThanOrEqualTo(300).containsIgnoringCase("congestion"));
         assertThat(bookService.search(user, added.id(), "acknowledgements")).extracting(BookSearchHitDTO::pageNumber)
                 .containsExactly(4);
         assertThatThrownBy(() -> bookService.search(user, added.id(), "a"))

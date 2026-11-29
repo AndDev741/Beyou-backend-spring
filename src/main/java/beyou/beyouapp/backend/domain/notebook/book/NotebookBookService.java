@@ -194,13 +194,15 @@ public class NotebookBookService {
     }
 
     /**
-     * About {@value #EXCERPT_CHARS} characters of {@code content} around the first word of the
-     * query found in it, with an ellipsis where it was cut. The start of the chunk when no word is
-     * found as typed (the tsvector matched a form this plain search does not see).
+     * At most {@value #EXCERPT_CHARS} characters of {@code content} around the first word of the
+     * query found in it, an ellipsis included where it was cut. The start of the chunk when no
+     * word is found as typed (the tsvector matched a form this plain search does not see).
      */
     static String excerpt(String content, String query) {
         String text = content.replaceAll("\\s+", " ").strip();
         if (text.length() <= EXCERPT_CHARS) return text;
+        // Room for an ellipsis at either end.
+        int window = EXCERPT_CHARS - 2;
         String lower = text.toLowerCase(Locale.ROOT);
         int at = -1;
         for (String word : query.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
@@ -208,9 +210,9 @@ public class NotebookBookService {
             int found = lower.indexOf(word);
             if (found >= 0 && (at < 0 || found < at)) at = found;
         }
-        int start = at < 0 ? 0 : Math.max(0, at - EXCERPT_CHARS / 3);
-        int end = Math.min(text.length(), start + EXCERPT_CHARS);
-        start = Math.max(0, end - EXCERPT_CHARS);
+        int start = at < 0 ? 0 : Math.max(0, at - window / 3);
+        int end = Math.min(text.length(), start + window);
+        start = Math.max(0, end - window);
         String cut = text.substring(start, end).strip();
         return (start > 0 ? "…" + cut : cut) + (end < text.length() ? "…" : "");
     }
