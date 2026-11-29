@@ -168,26 +168,35 @@ class NotebookBookAiIT extends AbstractIntegrationTest {
     // ------------------------------------------------------------ chat passage
 
     /**
-     * The question is about slow start, which pages 2, 6, 10... talk about; the passage selected is
-     * on page 20. The chunks of pages 19 to 21 go first, page 20's own first, so the answer's
-     * citations land where the person is reading.
+     * The passage selected is on page 20; the question names the Nagle algorithm, which only page
+     * 40 mentions. Pages 19 to 21 are long enough to make several chunks each, more than the old
+     * shared cap of six. Page 20's chunk is pinned as [1], AND the retrieval for the question still
+     * brings page 40: at most four pinned chunks sit on top of retrieval, they do not take its place.
      */
     @Test
-    void aQuestionAboutAPassagePinsTheChunksOfItsPagesFirst() throws Exception {
-        SourceDTO book = ready(topicId, 30);
+    void aQuestionAboutAPassagePinsItsPagesAndStillRetrievesForTheQuestion() throws Exception {
+        SourceDTO book = sourceService.addPdf(user, topicId, upload("book.pdf", BookFixtures.book(40, java.util.Map.of(
+                19, BookFixtures.filler(40), 20, BookFixtures.filler(40), 21, BookFixtures.filler(40),
+                40, List.of("The Nagle algorithm coalesces small segments into one.")))));
+        ingestionService.complete(book.id(), user.getId());
         when(llm.call(eq(LlmPayloads.ChatPayload.class), anyString(), any()))
                 .thenReturn(new LlmPayloads.ChatPayload("It resends early [1].", List.of(1), null));
 
-        ChatTurnDTO turn = studyService.chat(user, topicId, "What does slow start do?",
+        ChatTurnDTO turn = studyService.chat(user, topicId, "What about the Nagle algorithm here?",
                 new PassageRequestDTO(book.id(), 20, "Fast retransmit resends after three duplicate acknowledgements."));
 
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
         verify(llm).call(eq(LlmPayloads.ChatPayload.class), prompt.capture(), any());
-        assertThat(prompt.getValue())
+        String sent = prompt.getValue();
+        assertThat(sent)
                 .contains("[1] book.pdf (pdf, page 20)")
-                .contains("(pdf, page 19)").contains("(pdf, page 21)")
+                .contains("(pdf, page 40)").contains("Nagle algorithm coalesces")
                 .contains("selected this passage from \"book.pdf\", page 20")
                 .contains("Fast retransmit resends after three duplicate acknowledgements.");
+        // At most 4 pinned plus 6 retrieved, each passage once.
+        long sourcePassages = sent.lines().filter(l -> l.matches("\\[\\d+] book\\.pdf \\(pdf, page \\d+\\)")).count();
+        assertThat(sourcePassages).isBetween(5L, 10L);
+        assertThat(chunkStore.byPages(book.id(), 19, 21)).hasSizeGreaterThan(6);
         assertThat(turn.answer().citations()).singleElement()
                 .satisfies(c -> assertThat(c.pageNumber()).isEqualTo(20));
         assertThat(turn.question().passage()).isNotNull();

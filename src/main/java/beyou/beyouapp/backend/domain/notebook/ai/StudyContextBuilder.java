@@ -39,9 +39,12 @@ import lombok.RequiredArgsConstructor;
  * the person wrote, and an answer that agrees with them is the one that sticks.
  *
  * <p>A question asked about a passage selected in the book reader pins that book's chunks around
- * the selection first ({@link #PINNED_PAGES} pages either side, the ones sharing the most words
- * with the selection ahead), so the answer's citations land on the book and the page the person
- * is reading. The usual retrieval for the question fills what is left of the same cap.
+ * the selection first, at most {@link #PINNED_PASSAGES} of them (its own page before the
+ * {@link #PINNED_PAGES} pages either side, the ones sharing the most words with the selection ahead
+ * on each), so the answer's citations land on the book and the page the person is reading. The
+ * usual retrieval for the question then adds its own {@link #SOURCE_PASSAGES}, minus any already
+ * pinned: a question about a passage often names something from elsewhere in the book, and the
+ * pinned pages must not crowd that out. A question without a passage is unchanged.
  *
  * <p>Numbers are assigned here and nowhere else, and {@link #citations} drops any number the model
  * wrote that is not in the list. A citation the reader cannot open is worse than none.
@@ -55,6 +58,8 @@ public class StudyContextBuilder {
     static final int MAX_PASSAGE_CHARS = 1500;
     /** Pages either side of a selected passage whose chunks are pinned ahead of retrieval. */
     static final int PINNED_PAGES = 1;
+    /** Chunks pinned around a selected passage, on top of the {@link #SOURCE_PASSAGES} retrieved. */
+    static final int PINNED_PASSAGES = 4;
     private static final Pattern MARKER = Pattern.compile("\\[(\\d+(?:\\s*,\\s*\\d+)*)\\]");
 
     private final NotebookSourceService sourceService;
@@ -147,13 +152,12 @@ public class StudyContextBuilder {
                 sourceService.byIdForUser(user, passage.sourceId()).ifPresent(s -> byId.put(s.getId(), s));
             }
         }
+        // The retrieval keeps its full cap whatever was pinned, deduplicated against the pinned
+        // chunks: at most PINNED_PASSAGES + SOURCE_PASSAGES source passages for a passage question.
         Set<UUID> seen = chosen.stream().map(SourceChunkStore.StoredChunk::id).collect(Collectors.toSet());
-        if (chosen.size() < SOURCE_PASSAGES) {
-            for (SourceChunkStore.StoredChunk chunk :
-                    retriever.retrieve(NotebookSourceService.ids(sources), query, SOURCE_PASSAGES)) {
-                if (chosen.size() >= SOURCE_PASSAGES) break;
-                if (seen.add(chunk.id())) chosen.add(chunk);
-            }
+        for (SourceChunkStore.StoredChunk chunk :
+                retriever.retrieve(NotebookSourceService.ids(sources), query, SOURCE_PASSAGES)) {
+            if (seen.add(chunk.id())) chosen.add(chunk);
         }
         for (SourceChunkStore.StoredChunk chunk : chosen) {
             NotebookSource source = byId.get(chunk.sourceId());
@@ -168,18 +172,19 @@ public class StudyContextBuilder {
 
     /**
      * The chunks of the selected book on the selection's page and {@link #PINNED_PAGES} either side,
-     * at most {@link #SOURCE_PASSAGES}: those sharing the most words with the selection first, then
-     * the nearest to its page, then reading order.
+     * at most {@link #PINNED_PASSAGES}: the selection's own page first, then its neighbours, and on
+     * each the chunks sharing the most words with the selection ahead, then reading order.
      */
     List<SourceChunkStore.StoredChunk> pinned(PassageRequestDTO passage) {
         int page = passage.pageNumber();
         Set<String> quoted = tokens(passage.text());
         return chunkStore.byPages(passage.sourceId(), Math.max(1, page - PINNED_PAGES), page + PINNED_PAGES).stream()
                 .sorted(Comparator
-                        .comparingInt((SourceChunkStore.StoredChunk c) -> -overlap(quoted, c.content()))
-                        .thenComparingInt(c -> Math.abs((c.pageNumber() == null ? page : c.pageNumber()) - page))
+                        .comparingInt((SourceChunkStore.StoredChunk c) ->
+                                Math.abs((c.pageNumber() == null ? page : c.pageNumber()) - page))
+                        .thenComparingInt(c -> -overlap(quoted, c.content()))
                         .thenComparingInt(SourceChunkStore.StoredChunk::ordinal))
-                .limit(SOURCE_PASSAGES)
+                .limit(PINNED_PASSAGES)
                 .toList();
     }
 

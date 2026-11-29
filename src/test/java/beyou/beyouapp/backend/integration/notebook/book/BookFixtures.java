@@ -33,6 +33,26 @@ final class BookFixtures {
 
     /** A PDF of {@code pages} pages of real text, a few lines each. */
     static byte[] book(int pages) throws Exception {
+        return book(pages, -1, null);
+    }
+
+    /** The same book with one more line on page {@code specialPage}, for a word no other page has. */
+    static byte[] book(int pages, int specialPage, String specialLine) throws Exception {
+        return specialPage < 1 ? book(pages, java.util.Map.of())
+                : book(pages, java.util.Map.of(specialPage, java.util.List.of(specialLine)));
+    }
+
+    /** {@code count} lines of filler, enough to make a page read as several chunks. */
+    static java.util.List<String> filler(int count) {
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        for (int k = 1; k <= count; k++) {
+            lines.add("Long page line " + k + " says window scaling lets a receiver offer more buffer.");
+        }
+        return lines;
+    }
+
+    /** The book with extra lines on some pages. */
+    static byte[] book(int pages, java.util.Map<Integer, java.util.List<String>> extraLines) throws Exception {
         try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             for (int n = 1; n <= pages; n++) {
                 PDPage page = new PDPage();
@@ -44,6 +64,10 @@ final class BookFixtures {
                     content.showText(pageText(n));
                     content.newLineAtOffset(0, -18);
                     content.showText("Networks carry packets between hosts, one hop at a time.");
+                    for (String line : extraLines.getOrDefault(n, java.util.List.of())) {
+                        content.newLineAtOffset(0, -14);
+                        content.showText(line);
+                    }
                     content.endText();
                 }
             }
