@@ -6,6 +6,8 @@ import static beyou.beyouapp.backend.integration.notebook.book.BookFixtures.uplo
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -196,6 +198,48 @@ class NotebookBookReaderIT extends AbstractIntegrationTest {
         // The genuine one still works, so the refusals above were about the link.
         mockMvc.perform(get("/api/v1/notebook/book-files/" + added.id() + "?exp=" + future + "&sig=" + genuine)
                 .contextPath("/api/v1")).andExpect(status().isOk());
+    }
+
+    /**
+     * The phone's reader runs in a WebView whose page is file://, so its requests carry
+     * {@code Origin: file://} (Android) or {@code Origin: null} (WebKit). The app-wide CORS config
+     * refuses both; the signed file has its own, which takes any origin without credentials.
+     */
+    @Test
+    void theSignedLinkAnswersTheWebViewOriginsOfThePhone() throws Exception {
+        byte[] pdf = book(2);
+        SourceDTO added = sourceService.addPdf(user, topicId, upload("tcp.pdf", pdf));
+        String url = bookService.fileUrl(user, added.id()).url();
+
+        for (String origin : List.of("file://", "null")) {
+            mockMvc.perform(get(url).contextPath("/api/v1").header("Origin", origin).header("Range", "bytes=0-99"))
+                    .andExpect(status().isPartialContent())
+                    .andExpect(header().string("Content-Range", "bytes 0-99/" + pdf.length))
+                    .andExpect(header().exists("Access-Control-Allow-Origin"))
+                    .andExpect(header().doesNotExist("Access-Control-Allow-Credentials"))
+                    .andExpect(header().string("Access-Control-Expose-Headers", Matchers.allOf(
+                            Matchers.containsString("Accept-Ranges"), Matchers.containsString("Content-Range"),
+                            Matchers.containsString("Content-Length"))));
+        }
+
+        mockMvc.perform(options(url).contextPath("/api/v1").header("Origin", "null")
+                        .header("Access-Control-Request-Method", "GET")
+                        .header("Access-Control-Request-Headers", "range"))
+                .andExpect(status().isOk())
+                .andExpect(header().exists("Access-Control-Allow-Origin"))
+                .andExpect(header().string("Access-Control-Allow-Headers", Matchers.containsStringIgnoringCase("range")));
+
+        // pdf.js may ask for the size first.
+        mockMvc.perform(head(url).contextPath("/api/v1").header("Origin", "file://"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Length", String.valueOf(pdf.length)))
+                .andExpect(header().string("Accept-Ranges", "bytes"))
+                .andExpect(header().exists("Access-Control-Allow-Origin"));
+
+        // The rest of the API keeps its origin rule: a file:// page cannot call it.
+        mockMvc.perform(get("/api/v1/notebook/sources/" + added.id() + "/file-url").contextPath("/api/v1")
+                        .header("Origin", "file://"))
+                .andExpect(status().isForbidden());
     }
 
     /** The bypass is for the signed GET only; every other book route still wants the JWT. */

@@ -202,7 +202,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             String ip = getClientIp(request);
             bucketKey = "photo:" + ip;
             bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createPhotoBucket());
-        } else if ("GET".equals(method) && path.startsWith("/notebook/book-files/")) {
+        } else if (("GET".equals(method) || "HEAD".equals(method)) && path.startsWith("/notebook/book-files/")) {
             // The book reader's signed file, unauthenticated like the photo, so per address.
             // pdf.js reads a long book as many small range requests, hence a bucket far larger
             // than the photo's. See RateLimitConfig#createBookFileBucket.

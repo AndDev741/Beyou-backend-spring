@@ -73,9 +73,11 @@ public class SecurityFilter extends OncePerRequestFilter {
             (requestURI.startsWith("/user/photo") && request.getMethod().equals("GET")) ||
             // The book reader's file. pdf.js fetches it in byte ranges over hours and cannot
             // renew a JWT, so the URL carries an HMAC instead; NotebookBookService refuses
-            // anything without a live signature for the row's owner. GET only, and only this
-            // prefix: every other /notebook route keeps the JWT.
-            (requestURI.startsWith("/notebook/book-files/") && request.getMethod().equals("GET"))
+            // anything without a live signature for the row's owner. Reads only, and only this
+            // prefix: every other /notebook route keeps the JWT. HEAD as well, which pdf.js may
+            // send for the size before its first range.
+            (requestURI.startsWith("/notebook/book-files/")
+                    && (request.getMethod().equals("GET") || request.getMethod().equals("HEAD")))
         ){
             filterChain.doFilter(request, response);
             return;

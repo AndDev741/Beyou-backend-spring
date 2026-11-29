@@ -40,7 +40,8 @@ import lombok.RequiredArgsConstructor;
  * <p>{@code GET /notebook/book-files/{id}} is the one route here with no session. pdf.js loads the
  * book from it with byte ranges over a long read, and it cannot carry or renew a JWT, so the URL
  * carries an HMAC instead ({@code BookUrlSigner}); it is listed in BOTH SecurityFilter's bypass and
- * SecurityConfig's permitAll, GET only, and has a per-address rate bucket of its own.
+ * SecurityConfig's permitAll, GET and HEAD only, has a per-address rate bucket of its own, and a CORS
+ * entry of its own that takes any origin without credentials (the phone's WebView reader is file://).
  */
 @RestController
 @RequestMapping("/notebook")
