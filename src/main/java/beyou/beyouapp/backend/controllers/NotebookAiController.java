@@ -152,7 +152,8 @@ public class NotebookAiController {
      */
     @PostMapping("/ai/pages/{pageId}/chat")
     public ResponseEntity<ChatTurnDTO> chat(@PathVariable UUID pageId, @Valid @RequestBody ChatRequestDTO request) {
-        return ResponseEntity.ok(studyService.chat(authenticatedUser.getAuthenticatedUser(), pageId, request.message()));
+        return ResponseEntity.ok(studyService.chat(authenticatedUser.getAuthenticatedUser(), pageId, request.message(),
+                request.passage()));
     }
 
     /**

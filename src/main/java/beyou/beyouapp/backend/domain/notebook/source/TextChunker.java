@@ -16,8 +16,12 @@ public final class TextChunker {
 
     static final int TARGET = 1000;
     static final int MAX = 1600;
-    /** Chunks one source may produce. A 600-page book fits; a scraped site map does not. */
-    public static final int MAX_CHUNKS = 3000;
+    /**
+     * Chunks one source may produce. A 2000-page book fits (the stored books in prod run at about
+     * three chunks a page); a scraped site map does not. Was 3000 until the reader raised the
+     * page cap to match.
+     */
+    public static final int MAX_CHUNKS = 6000;
 
     private TextChunker() {}
 
@@ -29,7 +33,18 @@ public final class TextChunker {
     }
 
     public static List<Chunk> chunk(List<PageText> pages) {
+        return chunk(pages, 0, MAX_CHUNKS);
+    }
+
+    /**
+     * Chunks numbered from {@code firstOrdinal}, at most {@code maxChunks} of them. Completing a
+     * book whose reading stopped part way appends after the chunks it already has, so their ids
+     * and ordinals stay what citations stored in the chat point at.
+     */
+    public static List<Chunk> chunk(List<PageText> pages, int firstOrdinal, int maxChunks) {
         List<Chunk> chunks = new ArrayList<>();
+        if (maxChunks <= 0) return chunks;
+        Cap cap = new Cap(firstOrdinal, maxChunks);
         for (PageText page : pages) {
             if (page.text() == null) continue;
             StringBuilder current = new StringBuilder();
@@ -38,24 +53,27 @@ public final class TextChunker {
                 if (p.isEmpty()) continue;
                 for (String piece : splitLong(p)) {
                     if (current.length() > 0 && current.length() + piece.length() + 1 > TARGET) {
-                        add(chunks, page.pageNumber(), current);
+                        add(chunks, cap, page.pageNumber(), current);
                     }
                     if (current.length() > 0) current.append('\n');
                     current.append(piece);
                 }
-                if (chunks.size() >= MAX_CHUNKS) return chunks;
+                if (chunks.size() >= cap.max()) return chunks;
             }
-            add(chunks, page.pageNumber(), current);
-            if (chunks.size() >= MAX_CHUNKS) return chunks;
+            add(chunks, cap, page.pageNumber(), current);
+            if (chunks.size() >= cap.max()) return chunks;
         }
         return chunks;
     }
 
-    private static void add(List<Chunk> chunks, Integer pageNumber, StringBuilder current) {
+    private record Cap(int firstOrdinal, int max) {
+    }
+
+    private static void add(List<Chunk> chunks, Cap cap, Integer pageNumber, StringBuilder current) {
         String content = current.toString().strip();
         current.setLength(0);
-        if (content.isEmpty() || chunks.size() >= MAX_CHUNKS) return;
-        chunks.add(new Chunk(chunks.size(), pageNumber, content));
+        if (content.isEmpty() || chunks.size() >= cap.max()) return;
+        chunks.add(new Chunk(cap.firstOrdinal() + chunks.size(), pageNumber, content));
     }
 
     /** A paragraph within {@link #MAX} as is; a longer one cut at sentence ends, then hard. */

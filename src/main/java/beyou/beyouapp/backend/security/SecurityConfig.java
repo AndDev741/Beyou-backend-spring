@@ -81,6 +81,12 @@ public class SecurityConfig {
                         // rides in the query string instead — UserPhotoController refuses
                         // anything without a live signature from PhotoUrlSigner.
                         .requestMatchers(HttpMethod.GET, "/user/photo/**").permitAll()
+                        // The book reader's file, same reasoning: pdf.js cannot send the JWT, so
+                        // the signature from BookUrlSigner rides in the query string and
+                        // NotebookBookService checks it. Also in SecurityFilter's bypass. HEAD
+                        // too: pdf.js may ask for the size before the first range.
+                        .requestMatchers(HttpMethod.GET, "/notebook/book-files/**").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/notebook/book-files/**").permitAll()
                         // Admin console. The ADMIN role is granted only by a manual
                         // database UPDATE — no code path assigns it.
                         .requestMatchers("/feedback/admin/**").hasRole("ADMIN")
@@ -119,6 +125,12 @@ public class SecurityConfig {
         // client can warn before it hits the wall rather than only after.
         config.addExposedHeader("Retry-After");
         config.addExposedHeader("X-Rate-Limit-Remaining");
+        // The book reader: web and API are different origins, and pdf.js reads these three
+        // to learn that the server answers byte ranges. Hidden, it downloads the whole book
+        // before showing page 1.
+        config.addExposedHeader("Accept-Ranges");
+        config.addExposedHeader("Content-Range");
+        config.addExposedHeader("Content-Length");
         config.addAllowedMethod("*");
         config.addAllowedMethod("GET");
         config.addAllowedMethod("POST");
@@ -128,8 +140,34 @@ public class SecurityConfig {
         // ~5 s, so about one request in three was an OPTIONS round-trip through the tunnel.
         // Chrome caps the value at 2 h; an hour keeps a CORS config change from lingering.
         config.setMaxAge(3600L);
+        // Registered FIRST: the source answers with the first pattern that matches, and /**
+        // matches everything. Patterns are matched against the path inside the servlet context,
+        // so this is /notebook/book-files/**, not /api/v1/notebook/book-files/**.
+        source.registerCorsConfiguration("/notebook/book-files/**", bookFileCors());
         source.registerCorsConfiguration("/**", config);
         return source;
+    }
+
+    /**
+     * The book reader's signed file, from any origin. On the phone the reader runs in a WebView
+     * whose page origin is file:// (Android sends {@code Origin: file://}, WebKit {@code Origin:
+     * null}), which the /** config above refuses with 403 "Invalid CORS request", so every book
+     * opened on the phone would fail. Any origin is safe here because the signature in the URL is
+     * the whole permission and no cookie or header credential is involved, hence no credentials.
+     * pdf.js sends Range (and may HEAD the file first) and reads the three range headers back.
+     */
+    private static CorsConfiguration bookFileCors() {
+        CorsConfiguration books = new CorsConfiguration();
+        books.addAllowedOriginPattern("*");
+        books.setAllowCredentials(false);
+        books.addAllowedHeader("Range");
+        books.addAllowedHeader("*");
+        books.addExposedHeader("Accept-Ranges");
+        books.addExposedHeader("Content-Range");
+        books.addExposedHeader("Content-Length");
+        books.setAllowedMethods(java.util.List.of("GET", "HEAD", "OPTIONS"));
+        books.setMaxAge(3600L);
+        return books;
     }
 
     @Bean

@@ -30,6 +30,8 @@ import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleRepository;
 import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleTopicRepository;
 import beyou.beyouapp.backend.domain.notebook.cycle.StudySessionRepository;
 import beyou.beyouapp.backend.domain.notebook.source.NotebookSourceRepository;
+import beyou.beyouapp.backend.domain.notebook.book.BookHighlightService;
+import beyou.beyouapp.backend.domain.notebook.book.NotebookBookHighlightRepository;
 import beyou.beyouapp.backend.domain.notebook.diagram.DiagramJson;
 import beyou.beyouapp.backend.domain.notebook.study.NotebookChatMessageRepository;
 import beyou.beyouapp.backend.domain.notebook.study.NotebookStudyOutputRepository;
@@ -94,6 +96,8 @@ public class UserExportService {
     private final NotebookPageRepository notebookPageRepository;
     private final NotebookCardRepository notebookCardRepository;
     private final NotebookSourceRepository notebookSourceRepository;
+    private final NotebookBookHighlightRepository notebookBookHighlightRepository;
+    private final BookHighlightService bookHighlightService;
     private final NotebookChatMessageRepository notebookChatMessageRepository;
     private final RoadmapDraftService roadmapDraftService;
     private final NotebookBoardNodeRepository notebookBoardNodeRepository;
@@ -337,6 +341,10 @@ public class UserExportService {
                 + "you added as notebook sources. It is a copy of documents you already have, and a "
                 + "book's worth of it per source would bury the rest of this file; the sources "
                 + "themselves are listed under notebook.sources.");
+        omitted.put("notebookBookFiles", "The PDF files Beyou keeps so you can read your books in "
+                + "the notebook. They are copies of files you uploaded and already have, and a book "
+                + "can run to 60 MB; notebook.sources says which sources have one (hasFile) and how "
+                + "big it is, and your highlights in them are under notebook.bookHighlights.");
         omitted.put("xpHistory", "The day-by-day XP ledger behind the progress chart. The "
                 + "totals it adds up to are in every progress field above, and the app's XP "
                 + "chart reads the daily breakdown a year at a time. A row per thing that earns "
@@ -709,11 +717,35 @@ public class UserExportService {
         notebook.put("board", board(userId));
         notebook.put("sources", notebookSourceRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(s -> {
             Map<String, Object> map = new LinkedHashMap<>();
+            // The id is what bookHighlights points at.
+            map.put("id", s.getId());
             map.put("pageId", s.getPageId());
             map.put("kind", s.getKind());
             map.put("title", s.getTitle());
             map.put("url", s.getUrl());
+            // Whether Beyou keeps the PDF for the reader, and where the person stopped in it. The
+            // book itself stays out, like the text read from it: it is a copy of a file they have.
+            map.put("hasFile", s.hasFile());
+            map.put("fileSize", s.getFileSize());
+            map.put("readingPage", s.getReadingPage());
             map.put("addedAt", s.getCreatedAt());
+            return map;
+        }).toList());
+        // What the person marked in their books and the notes they wrote on it.
+        notebook.put("bookHighlights", notebookBookHighlightRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(h -> {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("id", h.getId());
+            map.put("sourceId", h.getSourceId());
+            map.put("pageNumber", h.getPageNumber());
+            map.put("quote", h.getQuote());
+            // The words either side of the quote, which pin it down on the page.
+            map.put("prefix", h.getPrefix());
+            map.put("suffix", h.getSuffix());
+            map.put("color", h.getColor());
+            map.put("note", h.getNote());
+            map.put("rects", bookHighlightService.rects(h.getRects()));
+            map.put("createdAt", h.getCreatedAt());
+            map.put("updatedAt", h.getUpdatedAt());
             return map;
         }).toList());
         notebook.put("studyChats", notebookChatMessageRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(m -> {
@@ -723,6 +755,8 @@ public class UserExportService {
             map.put("content", m.getContent());
             // A picture the tutor drew with an answer, as the spec the app draws it from.
             map.put("diagram", DiagramJson.read(m.getDiagram()).orElse(null));
+            // The book passage a question was asked about, or null.
+            map.put("passage", beyou.beyouapp.backend.domain.notebook.study.PassageJson.read(m.getPassage()).orElse(null));
             map.put("at", m.getCreatedAt());
             return map;
         }).toList());

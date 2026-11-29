@@ -88,7 +88,8 @@ class UserServiceTimezoneSourceUnitTest {
         userService = new UserService(userRepository, passwordEncoder, tokenService, refreshTokenService,
                 userMapper, photoStorageService, eventPublisher, feedbackAttachmentService,
                 userStreakService, passwordResetTokenRepository,
-                mock(beyou.beyouapp.backend.user.verification.EmailVerificationService.class), chatService);
+                mock(beyou.beyouapp.backend.user.verification.EmailVerificationService.class), chatService,
+                mock(beyou.beyouapp.backend.domain.notebook.book.BookFileStore.class));
     }
 
     /** Everything null but the two fields under test — PATCH semantics, so nothing else moves. */

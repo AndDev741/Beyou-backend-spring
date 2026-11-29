@@ -96,7 +96,7 @@ class NotebookSourcesIT extends AbstractIntegrationTest {
         // The path a crafted upload sends never becomes part of the title.
         assertThat(added.title()).isEqualTo("notes.pdf");
 
-        ingestionService.ingest(added.id(), user.getId(), new SourceIngestionService.PdfPayload(pdf));
+        ingestionService.complete(added.id(), user.getId());
 
         NotebookSource read = sourceRepository.findById(added.id()).orElseThrow();
         assertThat(read.getStatus()).isEqualTo(NotebookSourceStatus.READY);
@@ -163,7 +163,7 @@ class NotebookSourcesIT extends AbstractIntegrationTest {
                 .isEqualTo(ErrorKey.NOTEBOOK_PAGE_NOT_OWNED);
     }
 
-    /** A PDF's bytes die with the process, so a restart cannot resume it; it is failed, honestly. */
+    /** Pasted text dies with the process, so a restart cannot resume it; it is failed, honestly. */
     @Test
     void aRestartFailsWhatWasHalfRead() {
         SourceDTO pending = sourceService.addText(user, topicId, new AddTextRequestDTO("Half read", "Never finished."));

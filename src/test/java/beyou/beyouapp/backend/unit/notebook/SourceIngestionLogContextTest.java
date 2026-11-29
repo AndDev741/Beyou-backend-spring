@@ -44,7 +44,8 @@ class SourceIngestionLogContextTest {
             return false; // stop the job here; the log context is all this test is about
         });
         SourceIngestionService service = new SourceIngestionService(writes, mock(SourceChunkStore.class),
-                mock(PdfTextExtractor.class), mock(LinkFetcher.class), mock(EmbeddingClient.class), true);
+                mock(PdfTextExtractor.class), mock(LinkFetcher.class), mock(EmbeddingClient.class),
+                mock(beyou.beyouapp.backend.domain.notebook.book.BookFileStore.class), true);
         UUID userId = UUID.randomUUID();
 
         service.submit(UUID.randomUUID(), userId, new SourceIngestionService.TextPayload("notes"));

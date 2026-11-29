@@ -18,7 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  *
  * <p>Exists because the deletion tests used to seed only what existed when they were written.
  * Every table added after that (mood, focus, the whole notebook, federated sign-ins, the
- * briefing, calendar tasks, quick notes, Second Brain and its notes) cascades from {@code users} in its migration, and two of those migrations say a
+ * briefing, calendar tasks, quick notes, Second Brain and its notes, book highlights) cascades from {@code users} in its migration, and two of those migrations say a
  * deletion test proves it. None did. A cascade nobody exercises is a comment, so both deletion
  * tests now seed a row here per table and check every one is gone.
  *
@@ -46,7 +46,7 @@ public final class UserOwnedRows {
             "notebook_study_outputs", "notebook_chat_messages", "notebook_roadmap_drafts",
             "study_cycles", "study_sessions", "calendar_tasks", "quick_notes",
             "second_brain_sources", "second_brain_facts", "second_brain_questions", "second_brain_insights",
-            "second_brain_notes");
+            "second_brain_notes", "notebook_book_highlights");
 
     /** What the export assertions need to find again. */
     public record Seeded(UUID topicId, UUID pageId, UUID sectionNodeId, UUID pageNodeId, UUID cardId,
@@ -143,6 +143,13 @@ public final class UserOwnedRows {
                 sourceId, userId, pageId, now, now);
         jdbc.update("INSERT INTO notebook_source_chunks (id, source_id, user_id, ordinal, content) "
                 + "VALUES (?, ?, ?, 0, 'the text of the class notes')", UUID.randomUUID(), sourceId, userId);
+        // A highlight in a book (V48). Its source here is pasted text, which the service would
+        // refuse, but the deletion and export questions only care that the row exists.
+        jdbc.update("INSERT INTO notebook_book_highlights (id, user_id, source_id, page_number, rects, quote, "
+                + "prefix, suffix, color, note, created_at, updated_at) VALUES (?, ?, ?, 3, "
+                + "'[{\"x\":0.1,\"y\":0.2,\"w\":0.5,\"h\":0.03}]', 'estar is for states', 'remember: ', "
+                + "' and ser for essence', 'GREEN', 'remember this one', ?, ?)",
+                UUID.randomUUID(), userId, sourceId, now, now);
         jdbc.update("INSERT INTO notebook_study_outputs (id, user_id, page_id, kind, title, content, score, "
                 + "total, created_at) VALUES (?, ?, ?, 'QUIZ', 'Verbs quiz', '{\"questions\":[]}', 4, 5, ?)",
                 UUID.randomUUID(), userId, pageId, now);

@@ -120,7 +120,8 @@ public class UserServiceUnitTest {
         user.setWidgetsIdInUse(List.of("widget4, widget5"));
 
         userService = new UserService(userRepository, passwordEncoder, tokenService, refreshTokenService, userMapper, photoStorageService, eventPublisher, feedbackAttachmentService, userStreakService, passwordResetTokenRepository,
-                mock(beyou.beyouapp.backend.user.verification.EmailVerificationService.class), chatService);
+                mock(beyou.beyouapp.backend.user.verification.EmailVerificationService.class), chatService,
+                mock(beyou.beyouapp.backend.domain.notebook.book.BookFileStore.class));
     }
 
     /** One of the account's frozen day rows. */

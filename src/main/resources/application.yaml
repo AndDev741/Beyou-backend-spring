@@ -65,13 +65,15 @@ spring:
           writetimeout: 5000
   servlet:
     multipart:
-      # Sized for the largest upload: a study notebook PDF source, capped at 15MB by
-      # NotebookSourceService. Photos and feedback attachments keep their own 5MB checks in
-      # their services, which is where their friendly *_TOO_LARGE message (with the actual
-      # size) comes from; anything past this is rejected at the container, and
-      # GlobalExceptionHandler picks the error key for the path that was uploading.
-      max-file-size: 16MB
-      max-request-size: 16MB
+      # Sized for the largest upload: a book for the study notebook's reader, capped at 60MB by
+      # BookUploads (a megabyte of slack here so the service, not the container, refuses one
+      # just over the line with its own message). Photos and feedback attachments keep their own
+      # 5MB checks in their services, which is where their friendly *_TOO_LARGE message (with
+      # the actual size) comes from; anything past this is rejected at the container, and
+      # GlobalExceptionHandler picks the error key for the path that was uploading. Parts are
+      # spooled to disk by the container (file-size-threshold 0), so a book never sits in the heap.
+      max-file-size: 61MB
+      max-request-size: 62MB
 
 app:
   upload-dir: ${UPLOAD_DIR:./uploads}
@@ -79,6 +81,8 @@ app:
   # the image endpoint gets, so it expires; 12h keeps a tab left open overnight
   # working while a link leaked into a log or a browser history dies the same day.
   photo-url-ttl-minutes: ${PHOTO_URL_TTL_MINUTES:720}
+  # The same for the book reader's signed file links (BookUrlSigner).
+  book-url-ttl-minutes: ${BOOK_URL_TTL_MINUTES:720}
 
 server:
   port: 8099

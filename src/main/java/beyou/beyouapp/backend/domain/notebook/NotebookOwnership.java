@@ -4,6 +4,8 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
+import beyou.beyouapp.backend.domain.notebook.source.NotebookSource;
+import beyou.beyouapp.backend.domain.notebook.source.NotebookSourceRepository;
 import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.ErrorKey;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 public class NotebookOwnership {
 
     private final NotebookPageRepository pageRepository;
+    private final NotebookSourceRepository sourceRepository;
 
     public NotebookPage page(UUID userId, UUID pageId) {
         NotebookPage page = pageRepository.findById(pageId)
@@ -42,5 +45,19 @@ public class NotebookOwnership {
             throw new BusinessException(ErrorKey.NOTEBOOK_TOPIC_REQUIRED, "Expected a topic");
         }
         return page;
+    }
+
+    /**
+     * A source of this user's, for the book reader's routes. Someone else's source answers
+     * {@code NOTEBOOK_SOURCE_NOT_FOUND}, the same as an id that does not exist, so the routes
+     * cannot be asked whether a source id is real. (The older source routes check the page and
+     * answer NOTEBOOK_PAGE_NOT_OWNED; their clients match on that, so they are left as they are.)
+     */
+    public NotebookSource source(UUID userId, UUID sourceId) {
+        NotebookSource source = sourceRepository.findById(sourceId)
+                .filter(s -> s.getUser().getId().equals(userId))
+                .orElseThrow(() -> new BusinessException(ErrorKey.NOTEBOOK_SOURCE_NOT_FOUND, "Source not found"));
+        page(userId, source.getPageId());
+        return source;
     }
 }
