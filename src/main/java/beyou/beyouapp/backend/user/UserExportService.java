@@ -341,6 +341,10 @@ public class UserExportService {
                 + "you added as notebook sources. It is a copy of documents you already have, and a "
                 + "book's worth of it per source would bury the rest of this file; the sources "
                 + "themselves are listed under notebook.sources.");
+        omitted.put("notebookBookFiles", "The PDF files Beyou keeps so you can read your books in "
+                + "the notebook. They are copies of files you uploaded and already have, and a book "
+                + "can run to 60 MB; notebook.sources says which sources have one (hasFile) and how "
+                + "big it is, and your highlights in them are under notebook.bookHighlights.");
         omitted.put("xpHistory", "The day-by-day XP ledger behind the progress chart. The "
                 + "totals it adds up to are in every progress field above, and the app's XP "
                 + "chart reads the daily breakdown a year at a time. A row per thing that earns "
@@ -730,9 +734,13 @@ public class UserExportService {
         // What the person marked in their books and the notes they wrote on it.
         notebook.put("bookHighlights", notebookBookHighlightRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(h -> {
             Map<String, Object> map = new LinkedHashMap<>();
+            map.put("id", h.getId());
             map.put("sourceId", h.getSourceId());
             map.put("pageNumber", h.getPageNumber());
             map.put("quote", h.getQuote());
+            // The words either side of the quote, which pin it down on the page.
+            map.put("prefix", h.getPrefix());
+            map.put("suffix", h.getSuffix());
             map.put("color", h.getColor());
             map.put("note", h.getNote());
             map.put("rects", bookHighlightService.rects(h.getRects()));

@@ -146,8 +146,9 @@ public final class UserOwnedRows {
         // A highlight in a book (V48). Its source here is pasted text, which the service would
         // refuse, but the deletion and export questions only care that the row exists.
         jdbc.update("INSERT INTO notebook_book_highlights (id, user_id, source_id, page_number, rects, quote, "
-                + "color, note, created_at, updated_at) VALUES (?, ?, ?, 3, '[{\"x\":0.1,\"y\":0.2,\"w\":0.5,\"h\":0.03}]', "
-                + "'estar is for states', 'GREEN', 'remember this one', ?, ?)",
+                + "prefix, suffix, color, note, created_at, updated_at) VALUES (?, ?, ?, 3, "
+                + "'[{\"x\":0.1,\"y\":0.2,\"w\":0.5,\"h\":0.03}]', 'estar is for states', 'remember: ', "
+                + "' and ser for essence', 'GREEN', 'remember this one', ?, ?)",
                 UUID.randomUUID(), userId, sourceId, now, now);
         jdbc.update("INSERT INTO notebook_study_outputs (id, user_id, page_id, kind, title, content, score, "
                 + "total, created_at) VALUES (?, ?, ?, 'QUIZ', 'Verbs quiz', '{\"questions\":[]}', 4, 5, ?)",

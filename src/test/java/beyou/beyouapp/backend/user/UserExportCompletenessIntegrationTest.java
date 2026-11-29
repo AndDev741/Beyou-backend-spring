@@ -612,6 +612,15 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
         assertThat(output.get("total")).isEqualTo(5);
 
         // The study chat, with the diagram the tutor drew on its answer.
+        // A highlight carries everything the person selected or wrote: the quote with the words
+        // either side, where it is, the colour and the note.
+        Map<String, Object> highlight = ((List<Map<String, Object>>) notebook.get("bookHighlights")).get(0);
+        assertThat(highlight).containsKeys("id", "sourceId", "rects", "createdAt");
+        assertThat(highlight.get("quote")).isEqualTo("estar is for states");
+        assertThat(highlight.get("prefix")).isEqualTo("remember: ");
+        assertThat(highlight.get("suffix")).isEqualTo(" and ser for essence");
+        assertThat(highlight.get("pageNumber")).isEqualTo(3);
+        assertThat(highlight.get("note")).isEqualTo("remember this one");
         List<Map<String, Object>> studyChats = (List<Map<String, Object>>) notebook.get("studyChats");
         assertThat(studyChats).extracting(m -> m.get("role")).containsExactly("USER", "ASSISTANT");
         assertThat(studyChats.get(0).get("diagram")).as("a question has no diagram").isNull();
@@ -637,7 +646,7 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
         assertThat(session.get("cycleId")).isEqualTo(studyCycle.get("id"));
 
         assertThat((Map<String, Object>) export.get("notIncluded"))
-                .containsKeys("routineSnapshots", "notebookSourceText", "xpHistory",
+                .containsKeys("routineSnapshots", "notebookSourceText", "notebookBookFiles", "xpHistory",
                         "dailyBriefingFacts", "credentials");
 
         userService.deleteUser(user);

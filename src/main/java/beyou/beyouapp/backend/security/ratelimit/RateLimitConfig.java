@@ -203,9 +203,12 @@ public class RateLimitConfig {
     public static final int NOTEBOOK_SOURCES_PER_HOUR = 20;
 
     /**
-     * {@code POST /notebook/pages/{id}/sources/*}: a PDF parsed in memory, a page fetched from the
-     * internet, or pasted text, each read in the background and embedded when a model is set.
-     * Twenty an hour is a whole reading list in one sitting.
+     * {@code POST /notebook/pages/{id}/sources/*}: a PDF stored on disk for the book reader (up to
+     * 60 MB), a page fetched from the internet, or pasted text, each read in the background and
+     * embedded when a model is set. {@code POST /notebook/sources/{id}/file} (the file of an old
+     * PDF source) and {@code .../complete} (reading a stored book again) spend the same budget,
+     * since each starts the same background read. Twenty an hour is a whole reading list in one
+     * sitting.
      */
     public static Bucket createNotebookSourceBucket() {
         return Bucket.builder()
