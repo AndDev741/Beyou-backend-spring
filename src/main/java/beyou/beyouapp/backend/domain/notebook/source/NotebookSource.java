@@ -30,7 +30,9 @@ import lombok.ToString;
  * scope is the page plus its ancestors (see {@code NotebookSourceService.scopeOf}).
  *
  * <p>The text lives in {@code notebook_source_chunks}, written and read with JdbcTemplate (see
- * {@code SourceChunkStore}). The file itself is never stored.
+ * {@code SourceChunkStore}). Since V48 a PDF uploaded from the app also keeps its file, for the
+ * book reader ({@code BookFileStore}); {@link #hasFile()} says whether this one does. PDFs added
+ * before that, links and pasted text have none.
  */
 @Entity
 @Table(name = "notebook_sources")
@@ -86,9 +88,32 @@ public class NotebookSource {
     @Column(name = "char_count")
     private Integer charCount;
 
+    /** Bytes of the stored file, or null when the source has none (see {@link #hasFile()}). */
+    @Column(name = "file_size")
+    private Long fileSize;
+
+    @Column(name = "file_sha256", length = 64)
+    private String fileSha256;
+
+    /**
+     * The page the person was last on in the reader, 1-based physical. Written only by the
+     * targeted update in {@code NotebookSourceRepository.saveReadingPage}, never through the
+     * entity, because ingestion writes this row from another thread.
+     */
+    @Column(name = "reading_page")
+    private Integer readingPage;
+
+    @Column(name = "reading_updated_at")
+    private Instant readingUpdatedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    /** True when the source has a stored file the reader can open. */
+    public boolean hasFile() {
+        return fileSize != null;
+    }
 }

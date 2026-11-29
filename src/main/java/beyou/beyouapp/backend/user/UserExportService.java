@@ -30,6 +30,8 @@ import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleRepository;
 import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleTopicRepository;
 import beyou.beyouapp.backend.domain.notebook.cycle.StudySessionRepository;
 import beyou.beyouapp.backend.domain.notebook.source.NotebookSourceRepository;
+import beyou.beyouapp.backend.domain.notebook.book.BookHighlightService;
+import beyou.beyouapp.backend.domain.notebook.book.NotebookBookHighlightRepository;
 import beyou.beyouapp.backend.domain.notebook.diagram.DiagramJson;
 import beyou.beyouapp.backend.domain.notebook.study.NotebookChatMessageRepository;
 import beyou.beyouapp.backend.domain.notebook.study.NotebookStudyOutputRepository;
@@ -94,6 +96,8 @@ public class UserExportService {
     private final NotebookPageRepository notebookPageRepository;
     private final NotebookCardRepository notebookCardRepository;
     private final NotebookSourceRepository notebookSourceRepository;
+    private final NotebookBookHighlightRepository notebookBookHighlightRepository;
+    private final BookHighlightService bookHighlightService;
     private final NotebookChatMessageRepository notebookChatMessageRepository;
     private final RoadmapDraftService roadmapDraftService;
     private final NotebookBoardNodeRepository notebookBoardNodeRepository;
@@ -709,11 +713,31 @@ public class UserExportService {
         notebook.put("board", board(userId));
         notebook.put("sources", notebookSourceRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(s -> {
             Map<String, Object> map = new LinkedHashMap<>();
+            // The id is what bookHighlights points at.
+            map.put("id", s.getId());
             map.put("pageId", s.getPageId());
             map.put("kind", s.getKind());
             map.put("title", s.getTitle());
             map.put("url", s.getUrl());
+            // Whether Beyou keeps the PDF for the reader, and where the person stopped in it. The
+            // book itself stays out, like the text read from it: it is a copy of a file they have.
+            map.put("hasFile", s.hasFile());
+            map.put("fileSize", s.getFileSize());
+            map.put("readingPage", s.getReadingPage());
             map.put("addedAt", s.getCreatedAt());
+            return map;
+        }).toList());
+        // What the person marked in their books and the notes they wrote on it.
+        notebook.put("bookHighlights", notebookBookHighlightRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(h -> {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("sourceId", h.getSourceId());
+            map.put("pageNumber", h.getPageNumber());
+            map.put("quote", h.getQuote());
+            map.put("color", h.getColor());
+            map.put("note", h.getNote());
+            map.put("rects", bookHighlightService.rects(h.getRects()));
+            map.put("createdAt", h.getCreatedAt());
+            map.put("updatedAt", h.getUpdatedAt());
             return map;
         }).toList());
         notebook.put("studyChats", notebookChatMessageRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(m -> {

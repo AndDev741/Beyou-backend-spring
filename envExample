@@ -97,6 +97,8 @@ NOTEBOOK_DISCOVERY_GEMINI_API_KEY=
 # How long a signed profile-photo URL stays loadable, in minutes. The URL is the
 # only proof GET /user/photo/{id} gets, so it expires.
 PHOTO_URL_TTL_MINUTES=720
+# How long a signed book link of the notebook reader stays usable (minutes).
+BOOK_URL_TTL_MINUTES=720
 
 # Docs Import
 DOCS_IMPORT_REPO_OWNER=AndDev741

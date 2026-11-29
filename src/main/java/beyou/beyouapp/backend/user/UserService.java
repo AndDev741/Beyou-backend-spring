@@ -1,5 +1,6 @@
 package beyou.beyouapp.backend.user;
 
+import beyou.beyouapp.backend.domain.notebook.book.BookFileStore;
 import beyou.beyouapp.backend.domain.checkday.UserStreakService;
 import beyou.beyouapp.backend.security.ratelimit.LoginAttemptService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,6 +66,8 @@ public class UserService {
     private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final EmailVerificationService emailVerificationService;
     private final ChatService chatService;
+    /** Only used by {@link #deleteUser(User)}: the reader's books are files, and files do not cascade. */
+    private final BookFileStore bookFileStore;
 
     /**
      * Absent when rate limiting is switched off, which the e2e profile does — hence
@@ -413,8 +416,8 @@ public class UserService {
     /**
      * Hands the file purge to the transaction's commit callback.
      *
-     * <p>Purges both kinds of file this account owns: its feedback attachments and
-     * its profile photo. Neither cascades — the rows do, the bytes do not.
+     * <p>Purges every kind of file this account owns: its feedback attachments, its
+     * profile photo and its notebook books. None cascades — the rows do, the bytes do not.
      *
      * <p>Deliberately a synchronization rather than an
      * {@code @TransactionalEventListener(AFTER_COMMIT)}: an event published
@@ -442,6 +445,9 @@ public class UserService {
                 // exact thing "deleted immediately, no way to undo it" promises not
                 // to happen.
                 photoStorageService.delete(userId);
+                // The study notebook's books (V48): the rows went with the user, the PDFs are
+                // in a directory named by the user's id.
+                bookFileStore.deleteAll(userId);
             }
         });
     }

@@ -192,6 +192,17 @@ public enum ErrorKey {
     // The page's document was written since the editor read it (another device, another tab, the
     // assistant). The editor reads the page again and merges before saving.
     NOTEBOOK_CONTENT_CONFLICT,
+    // The book reader (V48). A stored book counts against a per-account quota of 1 GB.
+    NOTEBOOK_BOOK_QUOTA_REACHED,
+    // The source has no stored file: a PDF added before files were kept, a link, or pasted text.
+    NOTEBOOK_BOOK_FILE_MISSING,
+    // The file attached to an old PDF source has a different number of pages than the one read
+    // before, so it is not the same book and the chunks already stored would point at wrong pages.
+    NOTEBOOK_BOOK_PAGES_MISMATCH,
+    // The signed book link is wrong or past its expiry. The client asks for a new one.
+    NOTEBOOK_BOOK_LINK_EXPIRED,
+    NOTEBOOK_HIGHLIGHT_NOT_FOUND,
+    NOTEBOOK_HIGHLIGHT_LIMIT_REACHED,
     // Study cycles (StudyCycleService). Not-owned and not-found stay separate, like the notebook's.
     STUDY_CYCLE_NOT_FOUND,
     STUDY_CYCLE_NOT_OWNED,

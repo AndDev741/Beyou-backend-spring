@@ -145,6 +145,7 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
             entry("notebook_cards", "notebook.flashcards"),
             entry("notebook_card_reviews", "notebook.flashcardReviews"),
             entry("notebook_sources", "notebook.sources"),
+            entry("notebook_book_highlights", "notebook.bookHighlights"),
             entry("notebook_study_outputs", "notebook.studyOutputs"),
             entry("notebook_chat_messages", "notebook.studyChats"),
             entry("notebook_roadmap_drafts", "notebook.roadmapDrafts"),

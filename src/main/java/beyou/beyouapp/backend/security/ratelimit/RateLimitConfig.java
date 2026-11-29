@@ -226,6 +226,24 @@ public class RateLimitConfig {
                 .build();
     }
 
+    /** Range requests per address per minute on the book reader's signed file. */
+    public static final int BOOK_FILE_REQUESTS_PER_MINUTE = 900;
+
+    /**
+     * Header-less {@code GET /notebook/book-files/**} (signed URL, no JWT). pdf.js fetches a book in
+     * 64 KB ranges as pages scroll in, so a fast scroll through a big book is hundreds of requests
+     * a minute from one reader. 900 a minute covers that with room; each request is a disk read
+     * of one range, and the signature check happens before any byte is read.
+     */
+    public static Bucket createBookFileBucket() {
+        return Bucket.builder()
+                .addLimit(Bandwidth.builder()
+                        .capacity(BOOK_FILE_REQUESTS_PER_MINUTE)
+                        .refillGreedy(BOOK_FILE_REQUESTS_PER_MINUTE, Duration.ofMinutes(1))
+                        .build())
+                .build();
+    }
+
     public static Bucket createDocsBucket() {
         return Bucket.builder()
                 .addLimit(Bandwidth.builder()

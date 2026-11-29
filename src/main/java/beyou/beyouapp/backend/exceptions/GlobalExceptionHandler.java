@@ -69,7 +69,11 @@ public class GlobalExceptionHandler {
             ErrorKey.SECOND_BRAIN_FACT_NOT_FOUND,
             ErrorKey.SECOND_BRAIN_QUESTION_NOT_FOUND,
             ErrorKey.SECOND_BRAIN_NOTE_NOT_FOUND,
-            ErrorKey.SECOND_BRAIN_OLD_NOTE_LINE_NOT_FOUND);
+            ErrorKey.SECOND_BRAIN_OLD_NOTE_LINE_NOT_FOUND,
+            // The book reader (V48) is new, so its not-found keys start here. A source id that is
+            // someone else's still answers NOTEBOOK_SOURCE_NOT_FOUND with the notebook's 400.
+            ErrorKey.NOTEBOOK_HIGHLIGHT_NOT_FOUND,
+            ErrorKey.NOTEBOOK_BOOK_FILE_MISSING);
 
     /**
      * Business errors whose answer is 409: the request was well formed and the caller's data
@@ -84,7 +88,16 @@ public class GlobalExceptionHandler {
             ErrorKey.QUICK_NOTE_LIMIT_REACHED,
             ErrorKey.QUICK_NOTE_ALREADY_CONVERTED,
             ErrorKey.SECOND_BRAIN_FACT_LIMIT_REACHED,
-            ErrorKey.SECOND_BRAIN_QUESTION_CLOSED);
+            ErrorKey.SECOND_BRAIN_QUESTION_CLOSED,
+            ErrorKey.NOTEBOOK_BOOK_QUOTA_REACHED,
+            ErrorKey.NOTEBOOK_HIGHLIGHT_LIMIT_REACHED);
+
+    /**
+     * Business errors whose answer is 403. Only the signed book link: its route has no session,
+     * the signature is the whole proof, and a bad or expired one is a refusal, not a bad request.
+     * The client asks for a fresh link on 403.
+     */
+    static final Set<ErrorKey> FORBIDDEN_KEYS = EnumSet.of(ErrorKey.NOTEBOOK_BOOK_LINK_EXPIRED);
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiErrorResponse> handleBusinessException(BusinessException ex){
@@ -94,6 +107,8 @@ public class GlobalExceptionHandler {
             status = HttpStatus.NOT_FOUND;
         } else if (CONFLICT_KEYS.contains(ex.getErrorKey())) {
             status = HttpStatus.CONFLICT;
+        } else if (FORBIDDEN_KEYS.contains(ex.getErrorKey())) {
+            status = HttpStatus.FORBIDDEN;
         } else {
             status = HttpStatus.BAD_REQUEST;
         }
@@ -146,7 +161,7 @@ public class GlobalExceptionHandler {
                     "Attachment must be under 5MB", null);
         } else if (isNotebookSourceUpload(request)) {
             response = new ApiErrorResponse(ErrorKey.NOTEBOOK_SOURCE_TOO_LARGE.name(),
-                    "The PDF must be under 15MB", null);
+                    "The PDF must be under 60MB", null);
         } else {
             response = new ApiErrorResponse(ErrorKey.PHOTO_UPLOAD_TOO_LARGE.name(),
                     "Photo must be under 5MB", null);
@@ -165,10 +180,14 @@ public class GlobalExceptionHandler {
         return path != null && path.startsWith("/feedback/") && path.endsWith("/attachments");
     }
 
-    /** {@code POST /notebook/pages/{pageId}/sources/pdf}, the study notebook's PDF upload. */
+    /**
+     * The study notebook's two PDF uploads: {@code POST /notebook/pages/{pageId}/sources/pdf}
+     * (a new source) and {@code POST /notebook/sources/{sourceId}/file} (the file of an old one).
+     */
     private static boolean isNotebookSourceUpload(HttpServletRequest request){
         String path = pathOf(request);
-        return path != null && path.startsWith("/notebook/pages/") && path.endsWith("/sources/pdf");
+        return path != null && ((path.startsWith("/notebook/pages/") && path.endsWith("/sources/pdf"))
+                || (path.startsWith("/notebook/sources/") && path.endsWith("/file")));
     }
 
     /** The request path with the servlet context-path stripped, or null when there is none. */

@@ -81,6 +81,10 @@ public class SecurityConfig {
                         // rides in the query string instead — UserPhotoController refuses
                         // anything without a live signature from PhotoUrlSigner.
                         .requestMatchers(HttpMethod.GET, "/user/photo/**").permitAll()
+                        // The book reader's file, same reasoning: pdf.js cannot send the JWT, so
+                        // the signature from BookUrlSigner rides in the query string and
+                        // NotebookBookService checks it. Also in SecurityFilter's bypass.
+                        .requestMatchers(HttpMethod.GET, "/notebook/book-files/**").permitAll()
                         // Admin console. The ADMIN role is granted only by a manual
                         // database UPDATE — no code path assigns it.
                         .requestMatchers("/feedback/admin/**").hasRole("ADMIN")
@@ -119,6 +123,12 @@ public class SecurityConfig {
         // client can warn before it hits the wall rather than only after.
         config.addExposedHeader("Retry-After");
         config.addExposedHeader("X-Rate-Limit-Remaining");
+        // The book reader: web and API are different origins, and pdf.js reads these three
+        // to learn that the server answers byte ranges. Hidden, it downloads the whole book
+        // before showing page 1.
+        config.addExposedHeader("Accept-Ranges");
+        config.addExposedHeader("Content-Range");
+        config.addExposedHeader("Content-Length");
         config.addAllowedMethod("*");
         config.addAllowedMethod("GET");
         config.addAllowedMethod("POST");

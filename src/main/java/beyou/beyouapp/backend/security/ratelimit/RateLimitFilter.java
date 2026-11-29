@@ -143,9 +143,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 || (path.startsWith("/second-brain/questions/") && path.endsWith("/answer"));
     }
 
-    /** {@code /notebook/pages/{id}/sources/pdf|link|text}: adding a study source. */
+    /**
+     * {@code /notebook/pages/{id}/sources/pdf|link|text}: adding a study source. Also
+     * {@code /notebook/sources/{id}/file} and {@code .../complete}: a book uploaded to an old
+     * source, or read again, which costs the same background read as adding one.
+     */
     private static boolean isNotebookSourcePath(String path) {
-        return path.startsWith("/notebook/pages/") && path.contains("/sources/");
+        return (path.startsWith("/notebook/pages/") && path.contains("/sources/"))
+                || (path.startsWith("/notebook/sources/") && (path.endsWith("/file") || path.endsWith("/complete")));
     }
 
     /** {@code POST /feedback/{feedbackId}/attachments} — see {@link RateLimitConfig#createFeedbackAttachmentBucket()}. */
@@ -197,6 +202,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
             String ip = getClientIp(request);
             bucketKey = "photo:" + ip;
             bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createPhotoBucket());
+        } else if ("GET".equals(method) && path.startsWith("/notebook/book-files/")) {
+            // The book reader's signed file, unauthenticated like the photo, so per address.
+            // pdf.js reads a long book as many small range requests, hence a bucket far larger
+            // than the photo's. See RateLimitConfig#createBookFileBucket.
+            String ip = getClientIp(request);
+            bucketKey = "book-file:" + ip;
+            bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createBookFileBucket());
         } else if ("POST".equals(method) && path.equals("/onboarding/suggestions")) {
             // LLM-backed onboarding suggestions share the agent-chat quota shape but their own key
             String userId = getUserIdFromRequest(request);
