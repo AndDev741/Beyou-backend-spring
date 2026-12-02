@@ -163,6 +163,20 @@ ENGAGEMENT_NUDGES_ENABLED=false
 CALENDAR_REMINDER_EMAILS_ENABLED=true
 REMINDER_HEARTBEAT_URL=
 
+# Second Brain's daily pass. Once a day, at the local hour below in each account's own
+# timezone, it writes the closed week's review and asks about what the person is drifting
+# from, for the accounts that use the Second Brain page. It mails only the accounts that
+# turned Second Brain mail on in their settings (off by default), one mail a day at most.
+# ON by default; set false as an incident switch. With it off the page still writes the
+# review and asks its questions when the person opens it.
+# The hour is 0 to 23. Keep it clear of the snapshot job (hours 0, 2 and 3), which writes
+# what this pass reads, and of the nudge pass at 19.
+# Leave the heartbeat blank to disable it; with it set, expect a check-in every hour
+# (monitor interval 5400s, like the snapshot job).
+SECOND_BRAIN_COACH_ENABLED=true
+SECOND_BRAIN_COACH_LOCAL_HOUR=8
+SECOND_BRAIN_COACH_HEARTBEAT_URL=
+
 # Spring Profile (dev or prod)
 SPRING_PROFILES_ACTIVE=dev
 
