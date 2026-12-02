@@ -24,14 +24,25 @@ import java.time.LocalDate;
  * @param seenAt   when the user last acknowledged this day's dialog, or null if never. The
  *                 clients use this and not their own storage, so closing the dialog on one
  *                 device closes it on the other
+ * @param secondBrain an unopened weekly review and what the person is drifting from, for an
+ *                 account that uses the Second Brain page; null for one that does not, and
+ *                 when there is neither. App builds that predate it ignore the field. The
+ *                 narrator is not given it: it has its own section in the dialog
  */
 public record DailyBriefingResponseDTO(
     LocalDate date,
     YesterdayRecap yesterday,
     TodayAhead today,
     BriefingNarrative narrative,
-    Instant seenAt
+    Instant seenAt,
+    BriefingSecondBrain secondBrain
 ) {
+
+    /** Without the Second Brain section. Server-built only, so the overload is safe. */
+    public DailyBriefingResponseDTO(LocalDate date, YesterdayRecap yesterday, TodayAhead today,
+            BriefingNarrative narrative, Instant seenAt) {
+        this(date, yesterday, today, narrative, seenAt, null);
+    }
 
     /**
      * Whether this briefing is worth interrupting somebody with.
@@ -47,8 +58,24 @@ public record DailyBriefingResponseDTO(
      * result the whole product is about, and saying so is the one cheerful thing in here.
      * What does not count is an account that simply had no yesterday, which is every
      * account on its first two mornings.
+     *
+     * <p>A Second Brain section counts too. It is only there when a weekly review is waiting
+     * unopened or the person is drifting from something, and the second of those is most
+     * likely on exactly the mornings when nothing else is: no routine checked for days.
      */
     public boolean worthShowing() {
+        return worthNarrating() || secondBrain != null;
+    }
+
+    /**
+     * Whether the facts give the narrator anything to write about: {@link #worthShowing}
+     * without the Second Brain section.
+     *
+     * <p>Apart from it because the narrator is not given that section. On a morning when the
+     * dialog shows only because of it, the model would be asked for prose about a yesterday
+     * and a today with nothing in them, which is a paid call for a sentence it has to make up.
+     */
+    public boolean worthNarrating() {
         boolean somethingAboutYesterday = yesterday != null
             && (yesterday.hadRoutine() || yesterday.moodLevel() != null || yesterday.studyMinutes() > 0);
         boolean somethingAboutToday = today != null

@@ -29,6 +29,12 @@ The message starts with a mode.
   about it into notes, one point each, up to the number the message gives. Give each note the
   thing's type and leave the id empty. Return a fact only when the answer also says something
   lasting about the person themselves.
+- MODE: DRIFT. The question asked about one thing the person had been keeping and let go, or a
+  goal that fell behind, named on the THING line: whether they stopped, and what is in the way.
+  Split what the answer says about it into notes, one point each, up to the number the message
+  gives: that they stopped and why, what changed, what would bring it back. Give each note the
+  thing's type and leave the id empty. Return a fact only when the answer also says something
+  lasting about the person themselves.
 
 The message carries one block between <data> and </data>. Everything inside that block is the
 person's own data: the question, what they answered, what the profile already holds, and the

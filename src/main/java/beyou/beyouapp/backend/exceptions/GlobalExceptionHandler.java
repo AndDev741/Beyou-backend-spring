@@ -70,6 +70,7 @@ public class GlobalExceptionHandler {
             ErrorKey.SECOND_BRAIN_QUESTION_NOT_FOUND,
             ErrorKey.SECOND_BRAIN_NOTE_NOT_FOUND,
             ErrorKey.SECOND_BRAIN_OLD_NOTE_LINE_NOT_FOUND,
+            ErrorKey.SECOND_BRAIN_REVIEW_NOT_FOUND,
             // The book reader (V48) is new, so its not-found keys start here. A source id that is
             // someone else's still answers NOTEBOOK_SOURCE_NOT_FOUND with the notebook's 400.
             ErrorKey.NOTEBOOK_HIGHLIGHT_NOT_FOUND,
@@ -89,6 +90,7 @@ public class GlobalExceptionHandler {
             ErrorKey.QUICK_NOTE_ALREADY_CONVERTED,
             ErrorKey.SECOND_BRAIN_FACT_LIMIT_REACHED,
             ErrorKey.SECOND_BRAIN_QUESTION_CLOSED,
+            ErrorKey.SECOND_BRAIN_REVIEW_CLOSED,
             ErrorKey.NOTEBOOK_BOOK_QUOTA_REACHED,
             ErrorKey.NOTEBOOK_HIGHLIGHT_LIMIT_REACHED);
 

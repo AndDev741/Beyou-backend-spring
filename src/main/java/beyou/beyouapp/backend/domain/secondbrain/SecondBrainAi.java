@@ -39,14 +39,15 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * The three model calls Second Brain makes: the overview, the follow-up questions, and what an
- * answer adds to the profile and to the notes on the person's things.
+ * The four model calls Second Brain makes: the overview, the follow-up questions, what an
+ * answer adds to the profile and to the notes on the person's things, and the paragraph of a
+ * weekly review.
  *
  * <p>Built like {@code OnboardingSuggestionService}: one stateless structured call, no
  * advisors, no tools, no chat memory. With no tools the model cannot touch the account; all it
  * returns is text, and this class cuts that text to size before anything is stored. The caps it
- * cuts to are on {@link SecondBrainFact}, {@link SecondBrainNote}, {@link SecondBrainQuestion}
- * and {@link SecondBrainInsight}. A note the model files under a thing is only kept when the
+ * cuts to are on {@link SecondBrainFact}, {@link SecondBrainNote}, {@link SecondBrainQuestion},
+ * {@link SecondBrainInsight} and {@link SecondBrainWeeklyReview}. A note the model files under a thing is only kept when the
  * thing was in the list it was given, and the store checks the owner again before writing.
  *
  * <p>The person's data travels in the user message inside a marked block
@@ -67,13 +68,14 @@ public class SecondBrainAi {
     static final Duration INSIGHT_BUDGET = Duration.ofSeconds(90);
     /** A retry with less than this left would only be a slower error. */
     static final Duration MIN_RETRY = Duration.ofSeconds(20);
-    /** Follow-ups and fact extraction: one attempt, and the caller carries on without it. */
+    /** Follow-ups, fact extraction and the weekly review: one attempt, and the caller carries on without it. */
     static final Duration SIDE_CALL_BUDGET = Duration.ofSeconds(45);
 
     private final ChatClient chatClient;
     private final Resource insightTemplate;
     private final Resource questionsTemplate;
     private final Resource factsTemplate;
+    private final Resource reviewTemplate;
     private final Duration insightBudget;
     private final Duration minRetry;
     private final Duration sideCallBudget;
@@ -83,19 +85,22 @@ public class SecondBrainAi {
     public SecondBrainAi(ChatModel chatModel,
             @Value("classpath:/prompts/secondBrainInsight.st") Resource insightTemplate,
             @Value("classpath:/prompts/secondBrainQuestions.st") Resource questionsTemplate,
-            @Value("classpath:/prompts/secondBrainFacts.st") Resource factsTemplate) {
-        this(chatModel, insightTemplate, questionsTemplate, factsTemplate,
+            @Value("classpath:/prompts/secondBrainFacts.st") Resource factsTemplate,
+            @Value("classpath:/prompts/secondBrainReview.st") Resource reviewTemplate) {
+        this(chatModel, insightTemplate, questionsTemplate, factsTemplate, reviewTemplate,
                 INSIGHT_BUDGET, MIN_RETRY, SIDE_CALL_BUDGET);
     }
 
     /** For tests, which cannot wait out the real budgets. */
     SecondBrainAi(ChatModel chatModel, Resource insightTemplate, Resource questionsTemplate,
-            Resource factsTemplate, Duration insightBudget, Duration minRetry, Duration sideCallBudget) {
+            Resource factsTemplate, Resource reviewTemplate,
+            Duration insightBudget, Duration minRetry, Duration sideCallBudget) {
         // No advisors, no tools, no memory: one stateless structured call per request.
         this.chatClient = ChatClient.builder(chatModel).build();
         this.insightTemplate = insightTemplate;
         this.questionsTemplate = questionsTemplate;
         this.factsTemplate = factsTemplate;
+        this.reviewTemplate = reviewTemplate;
         this.insightBudget = insightBudget;
         this.minRetry = minRetry;
         this.sideCallBudget = sideCallBudget;
@@ -110,6 +115,7 @@ public class SecondBrainAi {
     public record FactItem(String kind, String text) {}
     /** A note on one of the things the message listed, named by the id it was given. */
     public record NoteItem(String type, String id, String text) {}
+    public record ReviewPayload(String text) {}
 
     // ---- the overview ----
 
@@ -155,6 +161,28 @@ public class SecondBrainAi {
                 cutAtSentence(text, SecondBrainInsight.TEXT_MAX));
     }
 
+    // ---- the weekly review ----
+
+    /**
+     * One paragraph about a week that closed, at most {@link SecondBrainWeeklyReview#TEXT_MAX}
+     * characters and ending on a whole sentence. One attempt inside {@link #SIDE_CALL_BUDGET}:
+     * a review without its paragraph is still a review, and the page asks again later.
+     *
+     * @param data what {@link SecondBrainSignals#reviewData} rendered, with the recent answers
+     * @throws RuntimeException whatever the call raises, or when the model answered with
+     *                          nothing. The caller keeps the review without a paragraph
+     */
+    public String review(User user, LocalDate today, String data) {
+        String message = "Write the weekly review from this data.\n" + SecondBrainData.wrap(data);
+        ReviewPayload payload = within(Instant.now().plus(sideCallBudget),
+                () -> call(reviewTemplate, ReviewPayload.class, message, user, today));
+        String text = payload == null ? "" : oneParagraph(payload.text());
+        if (text.isEmpty()) {
+            throw new IllegalStateException("The model returned no weekly review");
+        }
+        return cutAtSentence(text, SecondBrainWeeklyReview.TEXT_MAX);
+    }
+
     // ---- follow-up questions ----
 
     /**
@@ -179,7 +207,9 @@ public class SecondBrainAi {
                 case ANSWERED -> body.append("answered \"")
                         .append(SecondBrainData.inline(question.answer())).append("\"\n");
                 case SKIPPED -> body.append("skipped\n");
-                case OPEN -> body.append("still waiting for an answer\n");
+                // WAITING never reaches this list (SecondBrainStore.recentQuestions leaves it
+                // out), and if it ever did it would read as what it is: not answered yet.
+                case OPEN, WAITING -> body.append("still waiting for an answer\n");
             }
         }
         String message = "Write at most " + max + " new questions for this person.\n"
@@ -255,7 +285,24 @@ public class SecondBrainAi {
      */
     public Learned newThing(User user, LocalDate today, SecondBrainSubject thing, String question,
                             String answer, List<SecondBrainFactDTO> known) {
-        String message = "MODE: NEW_THING\nWrite at most " + SecondBrainNote.LEARNED_PER_ANSWER
+        return aboutThing("NEW_THING", user, today, thing, question, answer, known);
+    }
+
+    /**
+     * The answer to a DRIFT question, filed the way {@link #newThing} files its own: every note
+     * goes to the thing asked about, whatever the model wrote. The prompt reads the mode and
+     * knows this answer says why a thing slipped, not why it began.
+     *
+     * @throws RuntimeException whatever the call raises. The caller keeps the answer as one note
+     */
+    public Learned drift(User user, LocalDate today, SecondBrainSubject thing, String question,
+                         String answer, List<SecondBrainFactDTO> known) {
+        return aboutThing("DRIFT", user, today, thing, question, answer, known);
+    }
+
+    private Learned aboutThing(String mode, User user, LocalDate today, SecondBrainSubject thing, String question,
+                               String answer, List<SecondBrainFactDTO> known) {
+        String message = "MODE: " + mode + "\nWrite at most " + SecondBrainNote.LEARNED_PER_ANSWER
                 + " notes about the thing and at most " + SecondBrainFact.LEARNED_PER_OTHER_ANSWER
                 + " profile facts, or none.\n"
                 + SecondBrainData.wrap("THING: " + label(thing.type()) + " \""

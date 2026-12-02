@@ -237,15 +237,20 @@ public class SecondBrainNotes {
 
     /**
      * Asks about a habit, goal or routine the person just created, when the account has opened
-     * the Second Brain page before (it has a question of any kind), fewer than
-     * {@link SecondBrainQuestion#MAX_OPEN} are waiting, and this thing was never asked about.
+     * the Second Brain page before (it has a question of any kind) and this thing was never
+     * asked about.
+     *
+     * <p>With {@link SecondBrainQuestion#MAX_OPEN} questions already open the question is
+     * written WAITING instead of being dropped, and the next refill with room opens it
+     * ({@link SecondBrainStore#seed}). Dropping it meant a person who created a habit on a busy
+     * day was never asked about it at all, since the question is once per thing.
      *
      * <p>Its own transaction, always: {@link SecondBrainHooks} calls it after the create has
      * committed, where joining what is left of that transaction would write nothing, and a
      * failure here must not reach the create.
      *
      * @param language what {@code UserLanguage.forPrompt} answered for the account
-     * @return whether a question was asked
+     * @return whether a question was written, open or waiting
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean askAboutNewThing(UUID userId, String language, SecondBrainSubjectType type,
@@ -255,16 +260,19 @@ public class SecondBrainNotes {
             return false;
         }
         lockProfile(userId);
-        if (questionRepository.countByUserIdAndStatus(userId, SecondBrainQuestionStatus.OPEN)
-                >= SecondBrainQuestion.MAX_OPEN
-                || questionRepository.existsByUserIdAndSubjectTypeAndSubjectId(userId, type, thingId)) {
+        // Once per thing, a WAITING question included. DRIFT questions are about a thing too
+        // and are not counted here: they are a different question.
+        if (questionRepository.existsByUserIdAndKindAndSubjectTypeAndSubjectId(
+                userId, SecondBrainQuestionKind.NEW_THING, type, thingId)) {
             return false;
         }
+        boolean room = questionRepository.countByUserIdAndStatus(userId, SecondBrainQuestionStatus.OPEN)
+                < SecondBrainQuestion.MAX_OPEN;
         SecondBrainQuestion question = new SecondBrainQuestion();
         question.setUserId(userId);
         question.setKind(SecondBrainQuestionKind.NEW_THING);
         question.setText(SecondBrainQuestionKind.newThingText(type, name, language));
-        question.setStatus(SecondBrainQuestionStatus.OPEN);
+        question.setStatus(room ? SecondBrainQuestionStatus.OPEN : SecondBrainQuestionStatus.WAITING);
         question.setSubjectType(type);
         question.setSubjectId(thingId);
         question.setCreatedAt(now());
@@ -276,9 +284,10 @@ public class SecondBrainNotes {
 
     /**
      * A habit or goal hands its notes to its first category by name, keeping its name and what
-     * it was; with no category they turn LOOSE. A routine's always turn LOOSE. The open
-     * NEW_THING question about it goes. Joins the caller's transaction, so the notes move only
-     * if the delete commits.
+     * it was; with no category they turn LOOSE. A routine's always turn LOOSE. The questions
+     * about it that nobody answered go: the open and the waiting ones, NEW_THING and DRIFT
+     * alike, since there is nothing left to ask about. Joins the caller's transaction, so the
+     * notes move only if the delete commits.
      */
     @Transactional
     public void thingDeleted(UUID userId, SecondBrainSubjectType type, UUID thingId, String name,
@@ -290,7 +299,7 @@ public class SecondBrainNotes {
         } else {
             noteRepository.loosen(userId, type, thingId, kept);
         }
-        questionRepository.deleteOpenNewThing(userId, type, thingId);
+        questionRepository.deleteUnansweredAbout(userId, type, thingId);
     }
 
     /**

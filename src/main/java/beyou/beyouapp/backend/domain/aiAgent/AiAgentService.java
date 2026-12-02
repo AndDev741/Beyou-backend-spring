@@ -37,6 +37,7 @@ import beyou.beyouapp.backend.domain.aiAgent.chat.AgentMessageService;
 import beyou.beyouapp.backend.domain.aiAgent.chat.Chat;
 import beyou.beyouapp.backend.domain.aiAgent.chat.ChatService;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNotes;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainService;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainStore;
 import beyou.beyouapp.backend.domain.aiAgent.chat.dto.AgentMessageDTO;
 import beyou.beyouapp.backend.domain.aiAgent.chat.dto.AgentSegment;
@@ -85,6 +86,7 @@ public class AiAgentService {
     private final AgentMessageService agentMessageService;
     private final SecondBrainStore secondBrainStore;
     private final SecondBrainNotes secondBrainNotes;
+    private final SecondBrainService secondBrainService;
     private final Object[] toolCallbacks;
     private final Resource systemTemplate;
 
@@ -109,6 +111,7 @@ public class AiAgentService {
             AgentMessageService agentMessageService,
             SecondBrainStore secondBrainStore,
             SecondBrainNotes secondBrainNotes,
+            SecondBrainService secondBrainService,
             Tools tools,
             MeterRegistry meterRegistry,
             @Value("classpath:/prompts/aiAgent.st") Resource systemTemplate,
@@ -117,6 +120,7 @@ public class AiAgentService {
         this.agentMessageService = agentMessageService;
         this.secondBrainStore = secondBrainStore;
         this.secondBrainNotes = secondBrainNotes;
+        this.secondBrainService = secondBrainService;
         this.toolCallbacks = Arrays.stream(ToolCallbacks.from(tools))
                 .map(callback -> (Object) new MeteredToolCallback(callback, meterRegistry))
                 .toArray();
@@ -131,9 +135,10 @@ public class AiAgentService {
      * without ever attempting the write. {@code required} removes that move.
      *
      * <p>Off by default because {@code required} forces a tool call on *every* message,
-     * including "thanks", and the model picks which tool. With 47 registered tools the
-     * likely pick for an ambiguous message is a read, but it is the model's choice, not
-     * ours. Enable it deliberately and watch what the agent reaches for.
+     * including "thanks", and the model picks which tool. With 87 registered tools (every
+     * {@code @Tool} method of {@link Tools}; {@code AgentToolCountTest} fails when this number
+     * goes stale) the likely pick for an ambiguous message is a read, but it is the model's
+     * choice, not ours. Enable it deliberately and watch what the agent reaches for.
      *
      * <p>Set on this client only. The other AI features share the same model and send no
      * tools, and an OpenAI-compatible endpoint may refuse {@code tool_choice} without them.
@@ -336,6 +341,10 @@ public class AiAgentService {
                 // Read on every turn and not cached: the person edits these lines on the
                 // Second Brain page and expects the next message to know.
                 .param("secondBrainProfile", orNone(secondBrainStore.profileForChat(user.getId())))
+                // One more line under the profile when the person set an intention for this
+                // week, and an empty string when they did not: there is nothing to say about
+                // an intention nobody made.
+                .param("secondBrainIntention", secondBrainService.intentionForChat(user))
                 // Names only. A thing's notes reach the chat when the model reads them with
                 // readItemNotes, so only the conversations that need them pay for them.
                 .param("memorySubjects", orNone(secondBrainNotes.subjectsForChat(user.getId())))

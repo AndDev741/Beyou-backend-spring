@@ -23,7 +23,11 @@ import beyou.beyouapp.backend.AbstractIntegrationTest;
 import beyou.beyouapp.backend.domain.briefing.DailyBriefingService;
 import beyou.beyouapp.backend.domain.briefing.NarrativeStatus;
 import beyou.beyouapp.backend.domain.briefing.dto.BriefingNarrative;
+import beyou.beyouapp.backend.domain.briefing.dto.BriefingSecondBrain;
 import beyou.beyouapp.backend.domain.briefing.dto.DailyBriefingResponseDTO;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainDriftKind;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainSubjectType;
+import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainDriftItemDTO;
 import beyou.beyouapp.backend.security.AuthenticatedUser;
 import beyou.beyouapp.backend.user.User;
 
@@ -53,6 +57,45 @@ class DailyBriefingControllerTest extends AbstractIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.date").value("2026-10-09"))
                 .andExpect(jsonPath("$.narrative.status").value("PENDING"));
+    }
+
+    /**
+     * The Second Brain section as the clients read it. An app build that predates the field
+     * ignores it; a morning without it carries null, which the first test's body does.
+     */
+    @Test
+    void theSecondBrainSectionTravelsAsSecondBrain() throws Exception {
+        UUID habitId = UUID.randomUUID();
+        when(dailyBriefingService.briefingFor(user)).thenReturn(new DailyBriefingResponseDTO(
+                LocalDate.of(2026, 11, 25), null, null, BriefingNarrative.absent(NarrativeStatus.UNAVAILABLE), null,
+                new BriefingSecondBrain(LocalDate.of(2026, 11, 16), List.of(
+                        new SecondBrainDriftItemDTO(SecondBrainDriftKind.HABIT_SLIPPING, SecondBrainSubjectType.HABIT,
+                                habitId, "Gym", 4, 1, null, null),
+                        new SecondBrainDriftItemDTO(SecondBrainDriftKind.GONE_QUIET, null, null, null, null, null,
+                                null, 4)))));
+
+        mockMvc.perform(get("/daily-briefing"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.secondBrain.reviewWeekStart").value("2026-11-16"))
+                .andExpect(jsonPath("$.secondBrain.drift.length()").value(2))
+                .andExpect(jsonPath("$.secondBrain.drift[0].kind").value("HABIT_SLIPPING"))
+                .andExpect(jsonPath("$.secondBrain.drift[0].subjectType").value("HABIT"))
+                .andExpect(jsonPath("$.secondBrain.drift[0].subjectId").value(habitId.toString()))
+                .andExpect(jsonPath("$.secondBrain.drift[0].name").value("Gym"))
+                .andExpect(jsonPath("$.secondBrain.drift[0].asked").value(4))
+                .andExpect(jsonPath("$.secondBrain.drift[0].checked").value(1))
+                .andExpect(jsonPath("$.secondBrain.drift[1].kind").value("GONE_QUIET"))
+                .andExpect(jsonPath("$.secondBrain.drift[1].days").value(4));
+    }
+
+    @Test
+    void aMorningWithoutTheSectionCarriesNull() throws Exception {
+        when(dailyBriefingService.briefingFor(user)).thenReturn(new DailyBriefingResponseDTO(
+                LocalDate.of(2026, 10, 9), null, null, BriefingNarrative.absent(NarrativeStatus.PENDING), null));
+
+        mockMvc.perform(get("/daily-briefing"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.secondBrain").value(org.hamcrest.Matchers.nullValue()));
     }
 
     /**

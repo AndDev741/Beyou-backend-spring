@@ -6,10 +6,11 @@ import java.util.Map;
 /**
  * Which frontend domains a WRITE tool touches — travels inside the
  * toolFinished event so the client refetches exactly what changed.
- * Read tools return empty, and so do updateChatContext and the memory tools
- * (rememberAboutUser, rememberAboutItem): the Second Brain page they write to
- * has no slice, and it reads everything again each time it opens.
- * Domain names match the frontend Redux slices.
+ * Read tools return empty (readSecondBrainWeek and readItemNotes among them),
+ * and so does updateChatContext.
+ * Domain names match the frontend Redux slices, with the exceptions noted
+ * on their entries: a page that holds its own state and reads again when
+ * told to.
  */
 public final class AgentToolDomains {
 
@@ -74,6 +75,11 @@ public final class AgentToolDomains {
             Map.entry("completeCalendarTask", List.of("calendar", "perfil")),
             // Quick notes (the Ideas board). getQuickNotes only reads.
             Map.entry("createQuickNote", List.of("quickNotes")),
+            // Memory. There is no secondBrain slice: the Second Brain page holds its own state,
+            // and a page left open while the assistant saved a line showed the old profile until
+            // it was reloaded. The clients turn this domain into "read the page again, quietly".
+            Map.entry("rememberAboutUser", List.of("secondBrain")),
+            Map.entry("rememberAboutItem", List.of("secondBrain")),
             // Study notebook. listStudyTopics, getStudyPlanForToday and getStudyBoard only read.
             // perfil rides along wherever a page's status can move: finishing a page pays XP, and
             // adding or removing a node can finish or reopen the page that holds the board.

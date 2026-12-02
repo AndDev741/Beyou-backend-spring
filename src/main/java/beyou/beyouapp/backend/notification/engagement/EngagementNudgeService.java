@@ -148,14 +148,21 @@ public class EngagementNudgeService {
      * three, a mail on the 1st has to allow the 4th, and comparing against
      * {@code today.minusDays(3)} suppresses it. The test for this asserts the day the gap
      * expires, not a day safely past it.
+     *
+     * <p>Public because the Second Brain coach pass holds its drift mail back by the same gap,
+     * against the same log: a mail of any kind counts, whoever sent it.
      */
-    private boolean mailedTooRecently(User user, LocalDate ownerToday) {
+    @Transactional(readOnly = true)
+    public boolean mailedTooRecently(User user, LocalDate ownerToday) {
         return sendRepository.findLastSentOn(user.getId())
                 .filter(last -> ownerToday.isBefore(last.plusDays(minDaysBetween)))
                 .isPresent();
     }
 
-    /** Whether the global daily budget still has room. Read once per pass by the caller. */
+    /**
+     * Whether the global daily budget still has room. Read once per pass by the caller. The
+     * Second Brain coach pass spends the same budget and asks here before each of its mails.
+     */
     @Transactional(readOnly = true)
     public boolean dailyBudgetRemaining(LocalDate day) {
         return sendRepository.countBySentOn(day) < dailyCap;
@@ -218,14 +225,28 @@ public class EngagementNudgeService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     void recordSend(User user, NudgeDecision nudge, LocalDate ownerToday) {
+        recordSend(user, nudge.kind(), ownerToday);
+    }
+
+    /**
+     * The same record for a mail that is not a {@link NudgeDecision}: the Second Brain coach
+     * pass writes its two kinds here, after the mail was handed over, so every unprompted mail
+     * to an account is in one log and counts against one cap and one gap.
+     *
+     * <p>Called from outside this class it does get its own transaction, and a duplicate row
+     * then surfaces when that transaction commits, past the catch below. The coach pass
+     * catches it there.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordSend(User user, NudgeKind kind, LocalDate ownerToday) {
         try {
-            sendRepository.save(new NotificationSend(user, nudge.kind(), ownerToday));
+            sendRepository.save(new NotificationSend(user, kind, ownerToday));
         } catch (DataIntegrityViolationException alreadyRecorded) {
             // Two passes raced on the same account and day. The mail has gone out twice at
             // worst; the row is the same either way, so there is nothing to repair — but it
             // is worth knowing about, because it means the hour gate let two passes overlap.
             log.warn("Duplicate engagement send row for user {} kind {} on {}",
-                    user.getId(), nudge.kind(), ownerToday, alreadyRecorded);
+                    user.getId(), kind, ownerToday, alreadyRecorded);
         }
     }
 }

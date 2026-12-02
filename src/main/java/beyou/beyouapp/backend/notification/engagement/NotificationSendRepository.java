@@ -41,6 +41,13 @@ public interface NotificationSendRepository extends JpaRepository<NotificationSe
      */
     long countBySentOn(LocalDate sentOn);
 
+    /**
+     * Whether this account was sent this kind of mail after a day. The Second Brain coach pass
+     * asks it twice: "since the week ended" for the weekly review, and "in the last seven days"
+     * for a drift question.
+     */
+    boolean existsByUserIdAndKindAndSentOnGreaterThan(UUID userId, NudgeKind kind, LocalDate day);
+
     /** Every nudge mail this account was sent, oldest first. For the data export. */
     List<NotificationSend> findByUserIdOrderBySentOnAsc(UUID userId);
 }

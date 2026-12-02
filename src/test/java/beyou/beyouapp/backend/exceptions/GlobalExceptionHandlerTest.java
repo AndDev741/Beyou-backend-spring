@@ -191,6 +191,22 @@ class GlobalExceptionHandlerTest {
                 new BusinessException(ErrorKey.NOTEBOOK_SOURCE_LIMIT_REACHED, "Too many sources")).getStatusCode());
     }
 
+    /** A review that is not the caller's reads as one that does not exist; an older one is a conflict. */
+    @Test
+    void handleBusinessException_weeklyReviewKeys_are404And409() {
+        ResponseEntity<ApiErrorResponse> missing = handler.handleBusinessException(
+                new BusinessException(ErrorKey.SECOND_BRAIN_REVIEW_NOT_FOUND, "Weekly review not found"));
+        assertEquals(HttpStatus.NOT_FOUND, missing.getStatusCode());
+        assertNotNull(missing.getBody());
+        assertEquals("SECOND_BRAIN_REVIEW_NOT_FOUND", missing.getBody().errorKey());
+
+        ResponseEntity<ApiErrorResponse> closed = handler.handleBusinessException(
+                new BusinessException(ErrorKey.SECOND_BRAIN_REVIEW_CLOSED, "A newer review exists"));
+        assertEquals(HttpStatus.CONFLICT, closed.getStatusCode());
+        assertNotNull(closed.getBody());
+        assertEquals("SECOND_BRAIN_REVIEW_CLOSED", closed.getBody().errorKey());
+    }
+
     @Test
     void handleBusinessException_googleOAuthFailed_returnsStructuredResponseWith400() {
         ResponseEntity<ApiErrorResponse> response = handler.handleBusinessException(

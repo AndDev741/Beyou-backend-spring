@@ -20,8 +20,10 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import beyou.beyouapp.backend.domain.briefing.dto.BriefingNarrative;
+import beyou.beyouapp.backend.domain.briefing.dto.BriefingSecondBrain;
 import beyou.beyouapp.backend.domain.briefing.dto.DailyBriefingResponseDTO;
 import beyou.beyouapp.backend.domain.common.UserDateResolver;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainService;
 import beyou.beyouapp.backend.user.User;
 import jakarta.annotation.PreDestroy;
 import beyou.beyouapp.backend.monitoring.UserContextLogFilter;
@@ -94,6 +96,7 @@ public class DailyBriefingService {
     private final DailyBriefingNarrator narrator;
     private final DailyBriefingWrites writes;
     private final DailyBriefingRepository repository;
+    private final SecondBrainService secondBrainService;
 
     /**
      * Narrations currently running, keyed by briefing row.
@@ -125,11 +128,13 @@ public class DailyBriefingService {
                                 DailyBriefingNarrator narrator,
                                 DailyBriefingWrites writes,
                                 DailyBriefingRepository repository,
+                                SecondBrainService secondBrainService,
                                 @Value("${briefing.narration-enabled:true}") boolean narrationEnabled) {
         this.factsBuilder = factsBuilder;
         this.narrator = narrator;
         this.writes = writes;
         this.repository = repository;
+        this.secondBrainService = secondBrainService;
         this.narrationEnabled = narrationEnabled;
     }
 
@@ -148,10 +153,11 @@ public class DailyBriefingService {
      */
     public DailyBriefingResponseDTO briefingFor(User user, LocalDate date) {
         DailyBriefingFactsBuilder.Facts facts = factsBuilder.build(user, date);
+        BriefingSecondBrain secondBrain = secondBrainFor(user, date);
 
         DailyBriefingResponseDTO withoutNarrative = new DailyBriefingResponseDTO(
                 date, facts.yesterday(), facts.today(),
-                BriefingNarrative.absent(NarrativeStatus.UNAVAILABLE), null);
+                BriefingNarrative.absent(NarrativeStatus.UNAVAILABLE), null, secondBrain);
 
         // Nothing open, nothing scheduled, no open goal and no deadline. There is no row
         // to create and certainly no model call to pay for: a dialog that greets somebody
@@ -161,10 +167,31 @@ public class DailyBriefingService {
         }
 
         DailyBriefing row = writes.findOrCreate(user, date);
-        BriefingNarrative narrative = resolveNarrative(user, row, facts);
+        // The row is still needed with nothing to narrate: it is what "seen" is written on.
+        BriefingNarrative narrative = withoutNarrative.worthNarrating()
+                ? resolveNarrative(user, row, facts)
+                : BriefingNarrative.absent(NarrativeStatus.UNAVAILABLE);
 
         return new DailyBriefingResponseDTO(
-                date, facts.yesterday(), facts.today(), narrative, row.getSeenAt());
+                date, facts.yesterday(), facts.today(), narrative, row.getSeenAt(), secondBrain);
+    }
+
+    /**
+     * The Second Brain section, or null. Read like the facts, on every call and never stored:
+     * answering a drift question on the page has to clear it from the dialog.
+     *
+     * <p>A failure here costs the section and nothing else. The morning dialog answers
+     * whatever happens around it, and a page somebody may never have opened is not allowed to
+     * be the reason it does not. The read runs in its own read-only transaction, which has
+     * ended by the time the exception arrives, so there is nothing to clean up.
+     */
+    private BriefingSecondBrain secondBrainFor(User user, LocalDate date) {
+        try {
+            return secondBrainService.forBriefing(user, date);
+        } catch (RuntimeException e) {
+            log.warn("Second Brain section left out of the briefing for user {}: {}", user.getId(), e.getMessage());
+            return null;
+        }
     }
 
     /**

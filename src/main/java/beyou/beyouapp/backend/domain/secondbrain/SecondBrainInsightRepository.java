@@ -30,4 +30,29 @@ public interface SecondBrainInsightRepository extends JpaRepository<SecondBrainI
                 @Param("text") String text,
                 @Param("verdict") String verdict,
                 @Param("generatedAt") Instant generatedAt);
+
+    /**
+     * Replaces the account's overview only when it has one, and answers how many rows changed.
+     * For a refresh that started while an overview existed: if the row is gone by the time the
+     * model answers, the person turned the AI side off meanwhile, and the write must not bring
+     * it back.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE second_brain_insights
+               SET text = :text, verdict = :verdict, generated_at = :generatedAt
+             WHERE user_id = :userId
+            """, nativeQuery = true)
+    int rewrite(@Param("userId") UUID userId,
+                @Param("text") String text,
+                @Param("verdict") String verdict,
+                @Param("generatedAt") Instant generatedAt);
+
+    /**
+     * Deletes the account's overview. A statement rather than {@code deleteById}, so an account
+     * with no overview is a statement that matched nothing and not a load of a missing row.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from SecondBrainInsight i where i.userId = :userId")
+    int deleteByUserId(@Param("userId") UUID userId);
 }

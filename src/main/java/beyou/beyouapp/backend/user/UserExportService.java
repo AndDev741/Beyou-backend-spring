@@ -41,6 +41,7 @@ import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactRepository;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainInsightRepository;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNoteRepository;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestionRepository;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainReviews;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainStore;
 import beyou.beyouapp.backend.domain.routine.itemGroup.HabitGroup;
 import beyou.beyouapp.backend.domain.routine.itemGroup.ItemGroup;
@@ -123,6 +124,7 @@ public class UserExportService {
     private final SecondBrainQuestionRepository secondBrainQuestionRepository;
     private final SecondBrainInsightRepository secondBrainInsightRepository;
     private final SecondBrainNoteRepository secondBrainNoteRepository;
+    private final SecondBrainReviews secondBrainReviews;
 
     @Transactional(readOnly = true)
     public Map<String, Object> exportUserData() {
@@ -171,6 +173,11 @@ public class UserExportService {
         reminders.put("defaultTime", preferences.map(NotificationPreferences::getReminderDefaultTime)
                 .orElse(CalendarReminderTime.DEFAULT_TIME).toString());
         profile.put("reminders", reminders);
+        // The Second Brain mail switch, also on that row. The one that defaults to off: no row
+        // means the person never turned it on.
+        profile.put("secondBrainEmails", preferences
+                .map(NotificationPreferences::isSecondBrainEmail)
+                .orElse(false));
         profile.put("linkedSignIns", linkedSignIns(userId));
         export.put("profile", profile);
 
@@ -304,7 +311,7 @@ public class UserExportService {
                     return map;
                 }).toList());
 
-        // Second Brain: what Beyou was told and what it concluded about the person. Four
+        // Second Brain: what Beyou was told and what it concluded about the person. Six
         // queries whatever the account holds.
         export.put("secondBrain", secondBrain(userId));
 
@@ -362,12 +369,14 @@ public class UserExportService {
     }
 
     /**
-     * Second Brain's five tables. The questions travel with their answers, closed ones
-     * included: an answer is something the person wrote. The notes travel with the name of the
-     * thing they are about, which is all that is left of it once it was deleted. {@code insight} is null for an account
-     * that never generated one, and {@code sources} lists all six switches with the value in
-     * effect, so the file says what Second Brain was allowed to read even where the person
-     * never touched a switch.
+     * Second Brain's six tables. The questions travel with their answers, closed ones
+     * included, and so does one still waiting in line to be asked: an answer is something the
+     * person wrote, and a question about them is theirs to see. The notes travel with the name
+     * of the thing they are about, which is all that is left of it once it was deleted.
+     * {@code insight} is null for an account that never generated one, and {@code sources}
+     * lists all six switches with the value in effect, so the file says what Second Brain was
+     * allowed to read even where the person never touched a switch. {@code weeklyReviews} is
+     * every stored review as the page shows it.
      */
     private Map<String, Object> secondBrain(UUID userId) {
         Map<String, Object> secondBrain = new LinkedHashMap<>();
@@ -419,6 +428,11 @@ public class UserExportService {
             map.put("enabled", e.getValue());
             return map;
         }).toList());
+        // Every weekly review as the page shows it, oldest first: the week's numbers as they
+        // stood, the paragraph written over them, and what the person said they wanted next.
+        // Assembled by the reviews' own bean, which is the one that knows how the stored
+        // numbers read back.
+        secondBrain.put("weeklyReviews", secondBrainReviews.exportForUser(userId));
         return secondBrain;
     }
 

@@ -88,7 +88,7 @@ class CalendarServiceIT extends AbstractIntegrationTest {
     @Test
     @DisplayName("an untimed task reminds at the owner's default time, and a missing advance is none")
     void untimedTaskUsesTheStoredDefaultTime() {
-        preferencesService.update(owner, new UpdateNotificationPreferencesDTO(null, null, null, LocalTime.of(7, 30)));
+        preferencesService.update(owner, new UpdateNotificationPreferencesDTO(null, null, null, LocalTime.of(7, 30), null));
 
         CalendarTaskResponseDTO created = calendarService.create(owner,
                 request("Book the dentist", null, TODAY.plusDays(2), null, null));
