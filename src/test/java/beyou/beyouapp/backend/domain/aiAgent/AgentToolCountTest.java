@@ -36,9 +36,9 @@ class AgentToolCountTest {
         Matcher written = WRITTEN.matcher(Files.readString(SERVICE_SOURCE, StandardCharsets.UTF_8));
 
         assertThat(written.find()).as("the sentence that states the count is still in the javadoc").isTrue();
-        assertThat(Long.parseLong(written.group(1)))
+        assertThat(written.group(1))
                 .as("correct the number in the AiAgentService.agentClient javadoc")
-                .isEqualTo(registered);
+                .isEqualTo(String.valueOf(registered));
     }
 
     /** A tool with the same name twice would be registered once, and the count would lie. */

@@ -207,9 +207,9 @@ public class SecondBrainAi {
                 case ANSWERED -> body.append("answered \"")
                         .append(SecondBrainData.inline(question.answer())).append("\"\n");
                 case SKIPPED -> body.append("skipped\n");
-                // WAITING never reaches this list (SecondBrainStore.recentQuestions leaves it
-                // out), and if it ever did it would read as what it is: not answered yet.
-                case OPEN, WAITING -> body.append("still waiting for an answer\n");
+                // OPEN. WAITING never reaches this list (SecondBrainStore.recentQuestions leaves
+                // it out), and if it ever did it would read as what it is: not answered yet.
+                default -> body.append("still waiting for an answer\n");
             }
         }
         String message = "Write at most " + max + " new questions for this person.\n"

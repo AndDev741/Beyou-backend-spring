@@ -102,8 +102,10 @@ public class SecondBrainReviews {
     /** The newest {@code limit} reviews as the page reads them, newest first. */
     @Transactional(readOnly = true)
     public List<SecondBrainWeeklyReviewDTO> list(UUID userId, int limit) {
+        // The controller bounds the limit; bounding it here too keeps the sum safe for any caller.
+        int capped = Math.max(1, Math.min(limit, SecondBrainWeeklyReview.MAX_PER_USER));
         // One more than asked for, so the oldest one returned still finds the week before it.
-        return page(newest(userId, limit + 1), limit);
+        return page(newest(userId, capped + 1), capped);
     }
 
     /** Every review, oldest first, for the account export. */
