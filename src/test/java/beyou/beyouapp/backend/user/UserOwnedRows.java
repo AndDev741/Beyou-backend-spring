@@ -46,7 +46,28 @@ public final class UserOwnedRows {
             "notebook_study_outputs", "notebook_chat_messages", "notebook_roadmap_drafts",
             "study_cycles", "study_sessions", "calendar_tasks", "quick_notes",
             "second_brain_sources", "second_brain_facts", "second_brain_questions", "second_brain_insights",
-            "second_brain_notes", "notebook_book_highlights");
+            "second_brain_notes", "second_brain_weekly_reviews", "notebook_book_highlights");
+
+    /** The Monday of the seeded weekly review. */
+    public static final LocalDate WEEKLY_REVIEW_WEEK = LocalDate.of(2026, 11, 23);
+
+    /**
+     * What a review keeps in its {@code facts} column, written the way the server writes it:
+     * the numbers the clients read, then the two server-only components.
+     */
+    private static final String WEEKLY_REVIEW_FACTS = """
+            {"routine":{"asked":7,"checked":5,"skipped":1,"percent":83,"previousPercent":null,
+              "days":[{"date":"2026-11-23","asked":1,"checked":1,"skipped":0},
+                      {"date":"2026-11-24","asked":1,"checked":1,"skipped":0},
+                      {"date":"2026-11-25","asked":1,"checked":1,"skipped":0},
+                      {"date":"2026-11-26","asked":1,"checked":0,"skipped":1},
+                      {"date":"2026-11-27","asked":1,"checked":1,"skipped":0},
+                      {"date":"2026-11-28","asked":1,"checked":0,"skipped":0},
+                      {"date":"2026-11-29","asked":1,"checked":1,"skipped":0}],
+              "slipping":[],"steady":[],"recovered":[],"newlySlipping":[]},
+             "goals":{"completed":[{"name":"Run 5k"}],"moved":[],"behind":[]},
+             "areas":[],"mood":null,"steadyCount":0,"goalValues":{}}
+            """;
 
     /** What the export assertions need to find again. */
     public record Seeded(UUID topicId, UUID pageId, UUID sectionNodeId, UUID pageNodeId, UUID cardId,
@@ -246,6 +267,15 @@ public final class UserOwnedRows {
                 + "origin, created_at, updated_at) VALUES (?, ?, 'LOOSE', 'Evening walk', 'ROUTINE', "
                 + "'Stopped when the days got short', 'ASSISTANT', ?, ?)",
                 UUID.randomUUID(), userId, now, now);
+
+        // Second Brain weekly review (V49): one closed week with its numbers, its paragraph and
+        // the intention the person left on it. One per account and week, so a later copy for
+        // the same account leaves it as it is. The switch for its mail was turned on.
+        jdbc.update("INSERT INTO second_brain_weekly_reviews (id, user_id, week_start, facts, text, intention, "
+                + "seen_at, created_at) VALUES (?, ?, ?, ?, 'A steady week.', 'Train on Tuesday instead', ?, ?) "
+                + "ON CONFLICT DO NOTHING", UUID.randomUUID(), userId, WEEKLY_REVIEW_WEEK, WEEKLY_REVIEW_FACTS,
+                now, now);
+        jdbc.update("UPDATE notification_preferences SET second_brain_email = true WHERE user_id = ?", userId);
 
         return new Seeded(topicId, pageId, sectionNodeId, pageNodeId, cardId, itemGroupId, day);
     }

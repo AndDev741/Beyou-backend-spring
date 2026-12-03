@@ -49,6 +49,7 @@ import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactOrigin;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNote;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNoteOrigin;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNotes;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestion;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestionKind;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestionStatus;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainService;
@@ -120,7 +121,7 @@ class SecondBrainMemoryIT extends AbstractIntegrationTest {
     // ---- NEW_THING questions ----
 
     @Test
-    @DisplayName("a new habit, goal or routine is asked about once, only after the first visit, and never past five open")
+    @DisplayName("a new habit, goal or routine is asked about once, only after the first visit, and waits in line past five open")
     void newThingsAreAskedAboutAfterTheFirstVisit() {
         User owner = newUser("en");
         UUID health = category(owner, "Health");
@@ -139,19 +140,70 @@ class SecondBrainMemoryIT extends AbstractIntegrationTest {
                         tuple("GOAL", books,
                                 "You set the goal \"Read twelve books\". What led you to it, and what could get in the way?"));
 
-        routine(owner, "Mornings", gym);
-        assertThat(newThing(owner)).as("five are open, so the routine waits for room").hasSize(2);
+        // Five are open. The routine's question used to be dropped here, and since a thing is
+        // asked about once, the person was never asked about it at all. Now it waits.
+        UUID mornings = routine(owner, "Mornings", gym);
+        assertThat(newThing(owner)).extracting(row -> row.get("subject_id"), row -> row.get("status"))
+                .containsExactly(tuple(run, "OPEN"), tuple(books, "OPEN"), tuple(mornings, "WAITING"));
+        assertThat(service.overview(owner).questions()).as("a waiting question is not on the page")
+                .hasSize(SecondBrainQuestion.MAX_OPEN)
+                .extracting(SecondBrainQuestionDTO::status).containsOnly(SecondBrainQuestionStatus.OPEN);
+        assertThat(service.refill(owner)).as("no room, so it keeps waiting").hasSize(SecondBrainQuestion.MAX_OPEN);
+        assertThat(newThing(owner)).extracting(row -> row.get("status")).containsExactly("OPEN", "OPEN", "WAITING");
 
-        SecondBrainQuestionDTO seed = service.refill(owner).get(0);
-        service.skip(owner, seed.id());
-        UUID evenings = routine(owner, "Evenings", gym);
-        assertThat(newThing(owner)).extracting(row -> row.get("subject_id")).containsExactly(run, books, evenings);
+        // Waiting still counts for "once per thing".
+        assertThat(notes.askAboutNewThing(owner.getId(), "en", SecondBrainSubjectType.ROUTINE, mornings, "Mornings"))
+                .isFalse();
+        assertThat(newThing(owner)).hasSize(3);
+
+        // Room appears, and the next refill opens it.
+        service.skip(owner, service.refill(owner).get(0).id());
+        assertThat(newThing(owner)).extracting(row -> row.get("status")).containsExactly("OPEN", "OPEN", "WAITING");
+        List<SecondBrainQuestionDTO> open = service.refill(owner);
+        assertThat(newThing(owner)).extracting(row -> row.get("subject_id"), row -> row.get("status"))
+                .containsExactly(tuple(run, "OPEN"), tuple(books, "OPEN"), tuple(mornings, "OPEN"));
+        assertThat(open).hasSize(SecondBrainQuestion.MAX_OPEN).extracting(SecondBrainQuestionDTO::text)
+                .contains("You created the routine \"Mornings\". What led you to it, and what usually gets in the way?");
 
         // Once per thing, whatever became of the first question.
         SecondBrainQuestionDTO aboutRun = openNewThing(owner, run);
         service.skip(owner, aboutRun.id());
         assertThat(notes.askAboutNewThing(owner.getId(), "en", SecondBrainSubjectType.HABIT, run, "Run")).isFalse();
         assertThat(newThing(owner)).hasSize(3);
+    }
+
+    /**
+     * The delete used to remove only the open NEW_THING question. A DRIFT question about the
+     * thing, and a NEW_THING one still waiting in line, would otherwise be asked about
+     * something that no longer exists.
+     */
+    @Test
+    @DisplayName("deleting a thing removes its open drift question and its waiting question, and keeps what was answered")
+    void deletingAThingRemovesItsUnansweredQuestions() {
+        User owner = newUser("en");
+        UUID health = category(owner, "Health");
+        service.refill(owner);
+        UUID run = habit(owner, "Run", health);
+        UUID walk = habit(owner, "Walk", health);
+        UUID books = goal(owner, "Read twelve books", health);
+        // Five are open (three seeds, Run, Walk), so the goal's question is waiting.
+        assertThat(newThing(owner)).extracting(row -> row.get("subject_id"), row -> row.get("status"))
+                .containsExactly(tuple(run, "OPEN"), tuple(walk, "OPEN"), tuple(books, "WAITING"));
+        questionAbout(owner, "DRIFT", "OPEN", "HABIT", run);
+        questionAbout(owner, "DRIFT", "ANSWERED", "HABIT", run);
+        questionAbout(owner, "DRIFT", "SKIPPED", "GOAL", books);
+        questionAbout(owner, "DRIFT", "OPEN", "HABIT", walk);
+
+        habitService.deleteHabit(run, owner.getId());
+        goalService.deleteGoal(books, owner.getId());
+
+        assertThat(questions(owner)).filteredOn(row -> row.get("subject_id") != null)
+                .extracting(row -> row.get("kind"), row -> row.get("status"), row -> row.get("subject_id"))
+                .containsExactlyInAnyOrder(
+                        tuple("DRIFT", "ANSWERED", run),
+                        tuple("DRIFT", "SKIPPED", books),
+                        tuple("NEW_THING", "OPEN", walk),
+                        tuple("DRIFT", "OPEN", walk));
     }
 
     @Test
@@ -403,7 +455,7 @@ class SecondBrainMemoryIT extends AbstractIntegrationTest {
                     java.sql.Timestamp.from(twoDaysAgo.plusSeconds(100 + i)));
         }
 
-        String data = signals.promptData(owner, today, EnumSet.of(SecondBrainSource.GOALS), List.of());
+        String data = signals.promptData(owner, today, EnumSet.of(SecondBrainSource.GOALS), List.of(), null);
 
         assertThat(data).contains("NOTES (what the person told Beyou about their things");
         assertThat(data).contains("- Goal \"Read twelve books\": 2 days ago \"books note 2\"; "
@@ -481,6 +533,13 @@ class SecondBrainMemoryIT extends AbstractIntegrationTest {
     private List<Map<String, Object>> questions(User owner) {
         return jdbc.queryForList("SELECT kind, status, subject_type, subject_id, text FROM second_brain_questions "
                 + "WHERE user_id = ? ORDER BY created_at, id", owner.getId());
+    }
+
+    /** A question about a thing written straight to the table, for the kinds a create never asks. */
+    private void questionAbout(User owner, String kind, String status, String subjectType, UUID subjectId) {
+        jdbc.update("INSERT INTO second_brain_questions (id, user_id, kind, text, status, subject_type, subject_id, "
+                + "created_at) VALUES (?, ?, ?, 'Did you stop?', ?, ?, ?, now())",
+                UUID.randomUUID(), owner.getId(), kind, status, subjectType, subjectId);
     }
 
     private List<Map<String, Object>> newThing(User owner) {

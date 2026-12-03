@@ -228,6 +228,22 @@ engagement:
   # a day the snapshot job will not accept a check for is a lie.
   backfill-days: ${ENGAGEMENT_BACKFILL_DAYS:7}
 
+# Second Brain's daily coach pass: for every account that uses the page it writes the closed
+# week's review, asks about what the person is drifting from and, for an account that turned
+# Second Brain mail on, sends at most one mail.
+second-brain:
+  coach:
+    # ON by default, unlike engagement.enabled. That flag is off until the privacy policy
+    # describes mail that goes to everybody. Nothing here is mailed to an account that did not
+    # opt in (notification_preferences.second_brain_email, off by default), so there is no
+    # ordering to protect: this is a kill switch for an incident. With it off the page still
+    # writes the review and asks its questions when the person opens it.
+    enabled: ${SECOND_BRAIN_COACH_ENABLED:true}
+    # The reader's local hour. Morning, so the week's closing is there when Monday starts.
+    # Clear of the snapshot job's hours (0, and the 2-3 grace window), which have to finish
+    # first because the pass reads the snapshots they write, and of the nudge pass at 19.
+    local-hour: ${SECOND_BRAIN_COACH_LOCAL_HOUR:8}
+
 # Calendar reminders: the mail that goes out when a reminder got no reaction in the browser.
 calendar:
   reminders:
@@ -411,6 +427,9 @@ monitoring:
     # The calendar reminder mail pass. It runs every five minutes while
     # calendar.reminders.email-enabled is on, so set the monitor's interval to about 900s.
     reminder-url: ${REMINDER_HEARTBEAT_URL:}
+    # The Second Brain coach pass. Hourly while second-brain.coach.enabled is on, so the same
+    # 5400s interval as the snapshot job. A pass that stops looks like a week nobody drifted.
+    coach-url: ${SECOND_BRAIN_COACH_HEARTBEAT_URL:}
 
 management:
   server:

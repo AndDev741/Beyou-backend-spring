@@ -144,12 +144,20 @@ monitoring:
   heartbeat:
     snapshot-url: ""
     reminder-url: ""
+    coach-url: ""
 
 # The reminder mail pass OFF. The e2e stack has no mail server, and a spec that creates a
 # timed task would otherwise have the job trying to mail it an hour later on a long run.
 calendar:
   reminders:
     email-enabled: false
+
+# The Second Brain coach pass OFF, for the same reason and one more: a spec counts the open
+# questions on the page, and a pass that fired mid-run could add one. Everything the pass
+# writes, the page writes when a spec opens it.
+second-brain:
+  coach:
+    enabled: false
 
 # Somewhere writable, wherever this profile runs.
 #

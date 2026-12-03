@@ -8,10 +8,16 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -26,10 +32,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import beyou.beyouapp.backend.AbstractIntegrationTest;
 import beyou.beyouapp.backend.domain.common.XpProgress;
+import beyou.beyouapp.backend.domain.goal.Goal;
+import beyou.beyouapp.backend.domain.goal.GoalRepository;
+import beyou.beyouapp.backend.domain.goal.GoalStatus;
+import beyou.beyouapp.backend.domain.goal.GoalTerm;
 import beyou.beyouapp.backend.domain.routine.snapshot.XpDecayStrategy;
 import beyou.beyouapp.backend.domain.secondbrain.Learned;
 import beyou.beyouapp.backend.domain.secondbrain.LearnedFact;
@@ -53,20 +65,22 @@ import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestion;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestionKind;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestionStatus;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainService;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainStore;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainVerdict;
 import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainAnswerRequestDTO;
 import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainAnswerResultDTO;
 import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainFactDTO;
 import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainInsightDTO;
 import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainQuestionDTO;
+import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainWeeklyReviewDTO;
 import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.ErrorKey;
 import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserRepository;
 
 /**
- * Second Brain with a model configured: what the three model-backed routes do with its answer,
- * what they do when it fails, and that no transaction is open while they wait for it.
+ * Second Brain with a model configured: what the model-backed routes do with its answer, what
+ * they do when it fails, and that no transaction is open while they wait for it.
  *
  * <p>That last part is the rule this class exists for. A model call can take most of a minute,
  * and inside a transaction it would hold one of the pool's ten connections for all of it. So
@@ -87,9 +101,15 @@ import beyou.beyouapp.backend.user.UserRepository;
 })
 class SecondBrainModelCallIT extends AbstractIntegrationTest {
 
+    /** A Wednesday at noon UTC, for the tests about a week. Its last closed week began on the 16th. */
+    private static final Instant A_WEDNESDAY = Instant.parse("2026-11-25T12:00:00Z");
+    private static final LocalDate CLOSED_WEEK = LocalDate.of(2026, 11, 16);
+
     @MockitoBean private SecondBrainAi ai;
 
     @Autowired private SecondBrainService service;
+    @Autowired private SecondBrainStore store;
+    @Autowired private GoalRepository goalRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private UserService userService;
     @Autowired private CategoryService categoryService;
@@ -117,6 +137,9 @@ class SecondBrainModelCallIT extends AbstractIntegrationTest {
 
     @AfterEach
     void cleanUp() {
+        // Back to the real clock: the context is shared, and only the tests about a week fix it.
+        setClock(Clock.systemDefaultZone());
+        jdbc.update("DELETE FROM goals WHERE user_id = ?", user.getId());
         jdbc.update("DELETE FROM users WHERE id = ?", user.getId());
     }
 
@@ -403,7 +426,223 @@ class SecondBrainModelCallIT extends AbstractIntegrationTest {
         assertThat(service.overview(user).insight().text()).isEqualTo("Your evenings slipped.");
     }
 
+    // ---- the weekly review ----
+
+    @Test
+    @DisplayName("the review's numbers are committed first, then its paragraph is asked for with no transaction open, once")
+    void theReviewParagraphIsWrittenOutsideATransaction() {
+        aWeekWithSomethingToSay(user);
+        List<Integer> rowsSeenByTheModel = new ArrayList<>();
+        ArgumentCaptor<String> data = ArgumentCaptor.forClass(String.class);
+        when(ai.review(eq(user), eq(LocalDate.of(2026, 11, 25)), data.capture())).thenAnswer(call -> {
+            recordTransaction();
+            rowsSeenByTheModel.add(reviewRows(user));
+            return "  You closed the week by finishing the 5k.  ";
+        });
+        assertThat(service.overview(user).reviewDue()).isTrue();
+
+        SecondBrainWeeklyReviewDTO review = service.writeReview(user).orElseThrow();
+
+        assertNoTransactionDuringTheCall();
+        assertThat(rowsSeenByTheModel).as("the numbers were stored before the model was asked").containsExactly(1);
+        assertThat(review.weekStart()).isEqualTo(CLOSED_WEEK);
+        assertThat(review.text()).isEqualTo("You closed the week by finishing the 5k.");
+        assertThat(data.getValue())
+                .contains("THE WEEK (Monday to Sunday, it ended 3 days ago)\n", "Goal completed in the week: \"Run 5k\".",
+                        "PROFILE (", "RECENT ANSWERS (")
+                .as("no ISO date for a model to copy").doesNotContain("2026-");
+
+        // The page asks again on its next visit, and the coach pass every morning.
+        assertThat(service.overview(user).reviewDue()).isFalse();
+        assertThat(service.writeReview(user)).contains(review);
+        verify(ai, times(1)).review(any(), any(), anyString());
+        assertThat(reviewRows(user)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a model that fails leaves the review without its paragraph, and the next request writes only the paragraph")
+    void aFailingModelLeavesTheReviewWithoutItsParagraph() {
+        aWeekWithSomethingToSay(user);
+        when(ai.review(any(), any(), anyString())).thenThrow(new IllegalStateException("upstream 502"));
+
+        SecondBrainWeeklyReviewDTO first = service.writeReview(user).orElseThrow();
+
+        assertThat(first.text()).isNull();
+        assertThat(first.goals().completed()).hasSize(1);
+        assertThat(service.overview(user).reviewDue()).as("the paragraph is missing and could be written").isTrue();
+
+        org.mockito.Mockito.reset(ai);
+        when(ai.review(any(), any(), anyString())).thenReturn("A week worth closing.");
+        setClock(A_WEDNESDAY.plusSeconds(3600));
+        SecondBrainWeeklyReviewDTO second = service.writeReview(user).orElseThrow();
+
+        assertThat(second.text()).isEqualTo("A week worth closing.");
+        assertThat(second.id()).isEqualTo(first.id());
+        assertThat(second.createdAt()).as("the row is the first one").isEqualTo(first.createdAt());
+        assertThat(reviewRows(user)).isEqualTo(1);
+        assertThat(service.overview(user).reviewDue()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a second request for the week while the model is writing does not pay for a second paragraph")
+    void twoRequestsForOneWeekAskTheModelOnce() {
+        aWeekWithSomethingToSay(user);
+        List<SecondBrainWeeklyReviewDTO> answeredMeanwhile = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicBoolean asked = new java.util.concurrent.atomic.AtomicBoolean();
+        when(ai.review(any(), any(), anyString())).thenAnswer(call -> {
+            // The page mounting while the coach pass waits for the model, or the other way round.
+            if (asked.compareAndSet(false, true)) {
+                answeredMeanwhile.add(service.writeReview(user).orElseThrow());
+            }
+            return "Written once.";
+        });
+
+        SecondBrainWeeklyReviewDTO review = service.writeReview(user).orElseThrow();
+
+        verify(ai, times(1)).review(any(), any(), anyString());
+        assertThat(answeredMeanwhile).hasSize(1);
+        assertThat(answeredMeanwhile.get(0).id()).isEqualTo(review.id());
+        assertThat(answeredMeanwhile.get(0).text()).as("it answered the numbers and did not wait").isNull();
+        assertThat(review.text()).isEqualTo("Written once.");
+    }
+
+    @Test
+    @DisplayName("an account that never asked for an overview gets its review in numbers, and the model is not asked")
+    void theReviewOfAnAccountWithoutTheAiSideHasNoParagraph() {
+        User fresh = newUser();
+        try {
+            aWeekWithSomethingToSay(fresh);
+
+            SecondBrainWeeklyReviewDTO review = service.writeReview(fresh).orElseThrow();
+
+            assertThat(review.text()).isNull();
+            assertThat(review.goals().completed()).hasSize(1);
+            assertThat(service.overview(fresh).reviewDue()).as("no paragraph is coming, so nothing is due").isFalse();
+            verifyNoInteractions(ai);
+        } finally {
+            jdbc.update("DELETE FROM goals WHERE user_id = ?", fresh.getId());
+            jdbc.update("DELETE FROM users WHERE id = ?", fresh.getId());
+        }
+    }
+
+    // ---- turning the AI side off ----
+
+    @Test
+    @DisplayName("turning the AI side off deletes the overview, and after it nothing on the page reaches the model")
+    void turningTheAiSideOffStopsEveryModelCall() {
+        aWeekWithSomethingToSay(user);
+        UUID objectives = service.refill(user).get(0).id();
+        org.mockito.Mockito.reset(ai);
+
+        service.turnAiOff(user);
+        service.turnAiOff(user);
+
+        assertThat(service.overview(user).insight().text()).as("the overview is gone").isNull();
+        assertThat(service.overview(user).insight().generatedAt()).isNull();
+        assertThat(service.overview(user).aiAvailable()).as("the model is still configured").isTrue();
+        // Three seeds are open and no follow-up was ever written: there is room and no pause,
+        // so the missing overview is the one thing between this refill and the model.
+        assertThat(service.refill(user)).hasSize(3);
+        SecondBrainAnswerResultDTO result = service.answer(user, objectives,
+                new SecondBrainAnswerRequestDTO("Run a half marathon by June"));
+        assertThat(result.learned()).extracting(SecondBrainFactDTO::text).containsExactly("Run a half marathon by June");
+        assertThat(service.writeReview(user).orElseThrow().text()).isNull();
+        verifyNoInteractions(ai);
+        assertThat(service.overview(user).facts()).as("what the person told Beyou stays").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("turning the AI side off while an overview is being rewritten holds: the rewrite is dropped")
+    void turningTheAiSideOffHoldsAgainstARewriteInFlight() {
+        // The person presses "turn off" while the model is still writing the day's rewrite.
+        when(ai.insight(eq(user), any(), anyString())).thenAnswer(call -> {
+            service.turnAiOff(user);
+            return new SecondBrainAi.Overview(SecondBrainVerdict.DRIFTING, "Your evenings slipped.");
+        });
+
+        SecondBrainInsightDTO answered = service.refreshInsight(user);
+
+        assertThat(answered.text()).as("the client is told there is no overview").isNull();
+        assertThat(service.overview(user).insight().text()).as("and the server has none").isNull();
+        org.mockito.Mockito.reset(ai);
+        assertThat(service.writeReview(user).map(SecondBrainWeeklyReviewDTO::text).orElse(null))
+                .as("so nothing goes to the model afterwards").isNull();
+        verifyNoInteractions(ai);
+    }
+
+    // ---- DRIFT ----
+
+    @Test
+    @DisplayName("the answer to a drift question is read by the model in its own mode, with no transaction open")
+    void aDriftAnswerIsReadByTheModel() {
+        UUID run = habit(user, "Run", category(user, "Health"));
+        try {
+            UUID aboutRun = driftQuestion(user, "HABIT", run);
+            when(ai.drift(eq(user), any(), argThat(thing -> thing != null && run.equals(thing.id())),
+                    anyString(), eq("My knee has been bad since the race"), anyList()))
+                    .thenAnswer(call -> {
+                        recordTransaction();
+                        return new Learned(List.of(),
+                                List.of(new LearnedNote(SecondBrainSubjectType.HABIT, run, "Stopped over a knee injury")));
+                    });
+
+            SecondBrainAnswerResultDTO result = service.answer(user, aboutRun,
+                    new SecondBrainAnswerRequestDTO("My knee has been bad since the race"));
+
+            assertNoTransactionDuringTheCall();
+            assertThat(result.notes()).extracting(SecondBrainNoteDTO::text, SecondBrainNoteDTO::subjectName)
+                    .containsExactly(org.assertj.core.groups.Tuple.tuple("Stopped over a knee injury", "Run"));
+            verify(ai, never()).newThing(any(), any(), any(), anyString(), anyString(), anyList());
+            verify(ai, never()).lasting(any(), any(), anyString(), anyString(), anyList(), anyList());
+        } finally {
+            userService.deleteUser(userRepository.findById(user.getId()).orElseThrow());
+        }
+    }
+
     // ---- helpers ----
+
+    /** The clock fixed on a Wednesday, and a goal completed in the week that closed before it. */
+    private void aWeekWithSomethingToSay(User account) {
+        setClock(A_WEDNESDAY);
+        Goal goal = new Goal();
+        goal.setName("Run 5k");
+        goal.setIconId("icon");
+        goal.setTargetValue(5d);
+        goal.setCurrentValue(5d);
+        goal.setUnit("km");
+        goal.setComplete(true);
+        goal.setCompleteDate(CLOSED_WEEK.plusDays(2));
+        goal.setStartDate(CLOSED_WEEK.minusDays(30));
+        goal.setEndDate(CLOSED_WEEK.plusDays(6));
+        goal.setXpReward(0);
+        goal.setUser(account);
+        goal.setStatus(GoalStatus.COMPLETED);
+        goal.setTerm(GoalTerm.SHORT_TERM);
+        goal.setCategories(new ArrayList<>());
+        goalRepository.saveAndFlush(goal);
+    }
+
+    private void setClock(Instant instant) {
+        setClock(Clock.fixed(instant, ZoneOffset.UTC));
+    }
+
+    private void setClock(Clock clock) {
+        Object target = AopTestUtils.getTargetObject(store);
+        ReflectionTestUtils.setField(target, "clock", clock);
+    }
+
+    private int reviewRows(User account) {
+        return jdbc.queryForObject("SELECT count(*) FROM second_brain_weekly_reviews WHERE user_id = ?",
+                Integer.class, account.getId());
+    }
+
+    private UUID driftQuestion(User account, String type, UUID thing) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO second_brain_questions (id, user_id, kind, text, status, created_at, subject_type, "
+                + "subject_id) VALUES (?, ?, 'DRIFT', 'You did \"Run\" 1 of the last 4 times it came up.', 'OPEN', "
+                + "now(), ?, ?)", id, account.getId(), type, thing);
+        return id;
+    }
 
     private void recordTransaction() {
         transactionOpenDuringCall.add(TransactionSynchronizationManager.isActualTransactionActive());

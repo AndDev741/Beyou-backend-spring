@@ -117,6 +117,13 @@ monitoring:
   heartbeat:
     snapshot-url: ""
     reminder-url: ""
+    coach-url: ""
+
+# The Second Brain coach pass OFF, so the hourly cron never fires mid-suite and writes reviews
+# or questions into another test's account. The tests drive SecondBrainCoachService directly.
+second-brain:
+  coach:
+    enabled: false
 
 # The reminder mail pass OFF, so the five-minute cron never fires mid-suite. The tests drive
 # CalendarReminderEmailService directly, against a mocked mail sender.

@@ -6,6 +6,7 @@ import java.util.Base64;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -90,7 +91,33 @@ public class NotificationPreferencesService {
             // 09:00:30 and the settings screen show a time nobody picked.
             preferences.setReminderDefaultTime(changes.reminderDefaultTime().truncatedTo(ChronoUnit.MINUTES));
         }
+        if (changes.secondBrainEmail() != null) {
+            preferences.setSecondBrainEmail(changes.secondBrainEmail());
+        }
         return repository.save(preferences);
+    }
+
+    /**
+     * Whether Second Brain may mail this account, without creating its row.
+     *
+     * <p>Read-only, like {@link #reminderSettings(UUID)}: the Second Brain page asks on every
+     * read, in a read-only transaction. <b>A missing row is off here</b>, the reverse of every
+     * other switch on this row. These mails are opt-in, so absence is refusal, and that is also
+     * what the V49 column default says.
+     */
+    @Transactional(readOnly = true)
+    public boolean secondBrainEmail(UUID userId) {
+        return secondBrainMailTarget(userId).isPresent();
+    }
+
+    /**
+     * The row of an account that turned Second Brain mail on, for the coach pass, which needs
+     * the unsubscribe token to mail it. Empty for an account that never did or has no row, and
+     * no row is created to find out: turning the switch on is what writes one.
+     */
+    @Transactional(readOnly = true)
+    public Optional<NotificationPreferences> secondBrainMailTarget(UUID userId) {
+        return repository.findById(userId).filter(NotificationPreferences::isSecondBrainEmail);
     }
 
     /**
@@ -130,7 +157,10 @@ public class NotificationPreferencesService {
     }
 
     /**
-     * Turns engagement mail off for whoever holds this token.
+     * Turns off every mail nobody asked for, for whoever holds this token: the engagement
+     * nudges and the Second Brain mails. Both kinds carry the same link, and a person who
+     * clicks "stop" in one of them does not expect the other to keep arriving. Calendar
+     * reminders are left alone: the person set those themselves.
      *
      * <p>Idempotent by construction: unsubscribing an already-unsubscribed account
      * writes the same value and reports the same success. Mail clients prefetch links
@@ -149,10 +179,12 @@ public class NotificationPreferencesService {
         return repository.findByUnsubscribeToken(token)
                 .map(preferences -> {
                     preferences.setEngagementEmail(false);
+                    preferences.setSecondBrainEmail(false);
                     repository.save(preferences);
                     // The id, never the token: this line ends up in a log shipper, and a
                     // capability in a log file is a capability anyone with log access holds.
-                    log.info("Engagement mail disabled by unsubscribe link for user {}", preferences.getUserId());
+                    log.info("Engagement and Second Brain mail disabled by unsubscribe link for user {}",
+                            preferences.getUserId());
                     return true;
                 })
                 .orElse(false);

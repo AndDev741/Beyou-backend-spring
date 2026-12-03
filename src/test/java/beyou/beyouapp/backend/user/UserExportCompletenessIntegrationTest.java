@@ -50,6 +50,7 @@ import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactKind;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactOrigin;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNoteOrigin;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainSubjectType;
+import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainWeeklyReviewDTO;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestionStatus;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainSource;
 import beyou.beyouapp.backend.domain.routine.specializedRoutines.dto.RoutineItemRequestDTO;
@@ -133,6 +134,7 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
             entry("second_brain_insights", "secondBrain.insight"),
             entry("second_brain_sources", "secondBrain.sources"),
             entry("second_brain_notes", "secondBrain.notes"),
+            entry("second_brain_weekly_reviews", "secondBrain.weeklyReviews"),
             entry("notification_preferences", "profile.engagementEmails"),
             entry("notification_sends", "engagementEmailsSent"),
             entry("federated_identities", "profile.linkedSignIns"),
@@ -545,7 +547,8 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
         // Second Brain: the profile, the interview with its answers, the overview, and all six
         // switches with the value in effect (IDEAS was turned on; the rest are the defaults).
         Map<String, Object> secondBrain = (Map<String, Object>) export.get("secondBrain");
-        assertThat(secondBrain).containsOnlyKeys("facts", "questions", "notes", "insight", "sources");
+        assertThat(secondBrain).containsOnlyKeys("facts", "questions", "notes", "insight", "sources",
+                "weeklyReviews");
         Map<String, Object> fact = ((List<Map<String, Object>>) secondBrain.get("facts")).get(0);
         assertThat(fact).containsOnlyKeys("id", "kind", "text", "origin", "createdAt", "updatedAt");
         assertThat(fact.get("kind")).isEqualTo(SecondBrainFactKind.OBJECTIVE);
@@ -581,6 +584,24 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
                 .containsExactly((Object[]) SecondBrainSource.values());
         assertThat(sources).extracting(source -> source.get("enabled"))
                 .containsExactly(true, true, true, false, false, true);
+
+        // The weekly reviews, each as the page reads it: the numbers, the paragraph, and the
+        // intention, which is something the person wrote. The server-only parts of the stored
+        // numbers (the goal values kept for the next review) are not in the file.
+        List<SecondBrainWeeklyReviewDTO> reviews = (List<SecondBrainWeeklyReviewDTO>) secondBrain.get("weeklyReviews");
+        assertThat(reviews).hasSize(1);
+        SecondBrainWeeklyReviewDTO weekly = reviews.get(0);
+        assertThat(weekly.weekStart()).isEqualTo(UserOwnedRows.WEEKLY_REVIEW_WEEK);
+        assertThat(weekly.weekEnd()).isEqualTo(UserOwnedRows.WEEKLY_REVIEW_WEEK.plusDays(6));
+        assertThat(weekly.routine().percent()).isEqualTo(83);
+        assertThat(weekly.routine().days()).hasSize(7);
+        assertThat(weekly.goals().completed()).extracting(SecondBrainWeeklyReviewDTO.GoalDone::name)
+                .containsExactly("Run 5k");
+        assertThat(weekly.text()).isEqualTo("A steady week.");
+        assertThat(weekly.intention()).isEqualTo("Train on Tuesday instead");
+        assertThat(weekly.seenAt()).isNotNull();
+        // The switch for the Second Brain mails sits on the preferences row with the others.
+        assertThat((Map<String, Object>) export.get("profile")).containsEntry("secondBrainEmails", true);
 
         Map<String, Object> mail = ((List<Map<String, Object>>) export.get("engagementEmailsSent")).get(0);
         assertThat(mail.get("kind")).isEqualTo(NudgeKind.STREAK_RECORD_AT_RISK);

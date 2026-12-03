@@ -306,7 +306,7 @@ class SecondBrainServiceIT extends AbstractIntegrationTest {
         entityManager.flush();
         entityManager.clear();
 
-        String everything = signals.promptData(owner, TODAY, EnumSet.allOf(SecondBrainSource.class), facts);
+        String everything = signals.promptData(owner, TODAY, EnumSet.allOf(SecondBrainSource.class), facts, null);
 
         assertThat(everything).contains("ROUTINES\n- No routine history in the last two weeks.");
         assertThat(everything).contains("- Goal \"Read twelve books\": 40% done (4 of 10 books), ends in 5 days");
@@ -323,13 +323,13 @@ class SecondBrainServiceIT extends AbstractIntegrationTest {
         assertThat(everything).contains("- Likes: Cooking on Sundays");
         assertThat(everything).as("no date in ISO form").doesNotContainPattern("\\d{4}-\\d{2}-\\d{2}");
 
-        String nothing = signals.promptData(owner, TODAY, EnumSet.noneOf(SecondBrainSource.class), facts);
+        String nothing = signals.promptData(owner, TODAY, EnumSet.noneOf(SecondBrainSource.class), facts, null);
         assertThat(nothing).as("the profile and the notes are the person's own, so no switch removes them").isEqualTo(
                 "PROFILE (what the person told Beyou about themselves)\n- Likes: Cooking on Sundays\n"
                         + "NOTES (what the person told Beyou about their things: the newest few of each, oldest first)\n"
                         + "- Nothing yet.\n");
 
-        String defaults = signals.promptData(owner, TODAY, store.enabledSources(owner.getId()), facts);
+        String defaults = signals.promptData(owner, TODAY, store.enabledSources(owner.getId()), facts, null);
         assertThat(defaults).contains("ROUTINES\n", "GOALS\n", "MOOD (")
                 .doesNotContain("CALENDAR").doesNotContain("NOTEBOOK").doesNotContain("IDEAS")
                 .doesNotContain("Dentist").doesNotContain("Spanish").doesNotContain("juggle");
@@ -526,7 +526,7 @@ class SecondBrainServiceIT extends AbstractIntegrationTest {
     @DisplayName("follow-ups fill the room that is left, skip repeats, and pause for six hours")
     void followUpsRespectRoomRepeatsAndThePause() {
         service.refill(owner);
-        assertThat(store.seed(owner).followUpRoom()).as("three seeds are open").isEqualTo(2);
+        assertThat(store.seed(owner, List.of()).followUpRoom()).as("three seeds are open").isEqualTo(2);
 
         setClock(NOW.plusSeconds(1));
         store.addFollowUps(owner.getId(), List.of(
@@ -546,12 +546,12 @@ class SecondBrainServiceIT extends AbstractIntegrationTest {
         service.skip(owner, open.get(3).id());
         service.skip(owner, open.get(4).id());
         setClock(NOW.plus(6, ChronoUnit.HOURS));
-        assertThat(store.seed(owner).followUpRoom()).isZero();
+        assertThat(store.seed(owner, List.of()).followUpRoom()).isZero();
         store.addFollowUps(owner.getId(), List.of("Too soon?"));
         assertThat(service.overview(owner).questions()).hasSize(3);
 
         setClock(NOW.plus(6, ChronoUnit.HOURS).plusSeconds(2));
-        assertThat(store.seed(owner).followUpRoom()).isEqualTo(2);
+        assertThat(store.seed(owner, List.of()).followUpRoom()).isEqualTo(2);
         store.addFollowUps(owner.getId(), List.of("Late enough?"));
         assertThat(service.overview(owner).questions()).extracting(SecondBrainQuestionDTO::text).endsWith("Late enough?");
     }
@@ -696,7 +696,7 @@ class SecondBrainServiceIT extends AbstractIntegrationTest {
     @Test
     @DisplayName("an overview is one row per account, replaced on refresh, and stale from the account's next day on")
     void insightIsUpsertedAndGoesStaleOnTheNextDay() {
-        SecondBrainInsightDTO first = store.saveInsight(owner.getId(), SecondBrainVerdict.ON_COURSE, "Your mornings hold.");
+        SecondBrainInsightDTO first = store.saveInsight(owner.getId(), SecondBrainVerdict.ON_COURSE, "Your mornings hold.", false);
         assertThat(first).isEqualTo(new SecondBrainInsightDTO("Your mornings hold.", SecondBrainVerdict.ON_COURSE, NOW, false));
         assertThat(service.overview(owner).insight()).isEqualTo(first);
         assertThat(service.overview(stranger).insight()).isEqualTo(SecondBrainInsightDTO.none());
@@ -708,10 +708,29 @@ class SecondBrainServiceIT extends AbstractIntegrationTest {
         assertThat(service.overview(owner).insight())
                 .isEqualTo(new SecondBrainInsightDTO("Your mornings hold.", SecondBrainVerdict.ON_COURSE, NOW, true));
 
-        SecondBrainInsightDTO second = store.saveInsight(owner.getId(), SecondBrainVerdict.DRIFTING, "Your evenings slipped.");
+        SecondBrainInsightDTO second = store.saveInsight(owner.getId(), SecondBrainVerdict.DRIFTING, "Your evenings slipped.", true);
         assertThat(service.overview(owner).insight()).isEqualTo(second);
         assertThat(second.stale()).isFalse();
         assertThat(rows("second_brain_insights", owner)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a rewrite that finishes after the AI side was turned off does not bring the overview back")
+    void aRewriteDoesNotUndoTurningTheAiOff() {
+        store.saveInsight(owner.getId(), SecondBrainVerdict.ON_COURSE, "Your mornings hold.", false);
+
+        // The page started a rewrite (the model takes up to a minute and a half), and the
+        // person turned the AI side off before it answered.
+        service.turnAiOff(owner);
+        SecondBrainInsightDTO late = store.saveInsight(owner.getId(), SecondBrainVerdict.DRIFTING, "Your evenings slipped.", true);
+
+        assertThat(late).as("the client is told there is no overview").isEqualTo(SecondBrainInsightDTO.none());
+        assertThat(rows("second_brain_insights", owner)).isZero();
+        assertThat(service.overview(owner).insight()).isEqualTo(SecondBrainInsightDTO.none());
+
+        // Asking for a first overview again is the person starting the AI side, and it writes.
+        SecondBrainInsightDTO again = store.saveInsight(owner.getId(), SecondBrainVerdict.ON_COURSE, "Back on.", false);
+        assertThat(service.overview(owner).insight()).isEqualTo(again);
     }
 
     @Test
@@ -722,7 +741,7 @@ class SecondBrainServiceIT extends AbstractIntegrationTest {
         User traveller = newUser("brain-sp-insight", "America/Sao_Paulo", "pt");
         // 01:00 UTC on Wednesday is Tuesday 22:00 there.
         setClock(Instant.parse("2026-11-11T01:00:00Z"));
-        store.saveInsight(traveller.getId(), SecondBrainVerdict.TOO_EARLY, "Cedo demais para dizer.");
+        store.saveInsight(traveller.getId(), SecondBrainVerdict.TOO_EARLY, "Cedo demais para dizer.", false);
 
         // 02:59 UTC is still Tuesday there.
         setClock(Instant.parse("2026-11-11T02:59:00Z"));

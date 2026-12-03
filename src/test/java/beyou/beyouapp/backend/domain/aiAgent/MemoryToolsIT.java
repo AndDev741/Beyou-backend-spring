@@ -41,9 +41,10 @@ import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserRepository;
 
 /**
- * The three memory tools that replaced {@code updateGlobalContext}, against the real store and
- * a real Postgres, called the way the framework calls them: a raw JSON string through the
- * method's tool callback, so a parameter name the model would send wrong fails here.
+ * The three memory tools that replaced {@code updateGlobalContext}, and the one that reads the
+ * week, against the real store and a real Postgres, called the way the framework calls them: a
+ * raw JSON string through the method's tool callback, so a parameter name the model would send
+ * wrong fails here.
  *
  * <p>Transactional and rolled back: none of these waits for a commit.
  */
@@ -144,6 +145,36 @@ class MemoryToolsIT extends AbstractIntegrationTest {
         assertThat(result).contains("Rain stops it").contains("Before the kids wake").contains("\"deleted\":true")
                 .contains("\"type\":\"ROUTINE\"").doesNotContain("not yours");
         assertThat(call("readItemNotes", "{\"name\":\"swimming\"}", owner)).isEqualTo("[]");
+    }
+
+    @Test
+    @DisplayName("readSecondBrainWeek answers the caller's own week in three lists of plain lines")
+    void readSecondBrainWeekReadsTheCallersWeek() {
+        // A stored review for the stranger, as the server writes one. The owner has none.
+        jdbc.update("INSERT INTO second_brain_weekly_reviews (id, user_id, week_start, facts, text, intention, "
+                + "created_at) VALUES (?, ?, DATE '2026-11-16', ?, 'A steady week.', 'Train on Tuesday instead', now())",
+                UUID.randomUUID(), stranger.getId(),
+                "{\"routine\":null,\"goals\":{\"completed\":[{\"name\":\"Run 5k\"}],\"moved\":[],\"behind\":[]},"
+                        + "\"areas\":[],\"mood\":null,\"steadyCount\":0,\"goalValues\":{}}");
+
+        String theirs = call("readSecondBrainWeek", "{}", stranger);
+        String mine = call("readSecondBrainWeek", "{}", owner);
+
+        assertThat(theirs).startsWith("{\"weeklyReview\":[").contains("\"patterns\":[", "\"drift\":[")
+                .contains("Week of 2026-11-16 to 2026-11-22.", "Goal completed in the week: \\\"Run 5k\\\".",
+                        "What the review says: A steady week.",
+                        "What the user wants from the week after it: \\\"Train on Tuesday instead\\\"");
+        assertThat(mine).contains("No weekly review yet.", "Nothing is drifting.")
+                .doesNotContain("Run 5k").doesNotContain("Train on Tuesday");
+    }
+
+    /** Only a write asks the clients to read the page again. */
+    @Test
+    void onlyTheMemoryWritesReportTheSecondBrainDomain() {
+        assertThat(AgentToolDomains.domainsOf("rememberAboutUser")).containsExactly("secondBrain");
+        assertThat(AgentToolDomains.domainsOf("rememberAboutItem")).containsExactly("secondBrain");
+        assertThat(AgentToolDomains.domainsOf("readSecondBrainWeek")).isEmpty();
+        assertThat(AgentToolDomains.domainsOf("readItemNotes")).isEmpty();
     }
 
     // ---- helpers ----

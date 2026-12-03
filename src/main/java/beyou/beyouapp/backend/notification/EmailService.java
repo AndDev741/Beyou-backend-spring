@@ -1080,7 +1080,18 @@ public class EmailService {
                         ? "Sua sequencia de " + nudge.currentStreak() + " dias termina hoje"
                         : "Your " + nudge.currentStreak() + "-day streak ends today";
             }
+            case SECOND_BRAIN_WEEKLY_REVIEW, SECOND_BRAIN_DRIFT -> throw notANudge(nudge);
         };
+    }
+
+    /**
+     * The two Second Brain kinds share the send log with the nudges and nothing else: they are
+     * worded by {@link #sendSecondBrainWeeklyReview} and {@link #sendSecondBrainDrift}. A
+     * {@link NudgeDecision} carrying one of them is a bug in the caller, and failing here means
+     * no mail goes out and no send is recorded.
+     */
+    private static IllegalArgumentException notANudge(NudgeDecision nudge) {
+        return new IllegalArgumentException(nudge.kind() + " is not an engagement nudge");
     }
 
     /** ISO, not a localised long form: unambiguous, and no month-name table to maintain. */
@@ -1170,6 +1181,7 @@ public class EmailService {
             case STREAK_RECORD_AT_RISK -> nudge.isRecordWithinReach()
                     ? (pt ? "Seu recorde esta em jogo" : "Your record is on the line")
                     : (pt ? "Sua sequencia termina hoje" : "Your streak ends today");
+            case SECOND_BRAIN_WEEKLY_REVIEW, SECOND_BRAIN_DRIFT -> throw notANudge(nudge);
         };
     }
 
@@ -1201,7 +1213,205 @@ public class EmailService {
                         : ("You are at " + nudge.currentStreak() + " days, against your record of "
                            + nudge.bestStreak() + ". Today is a scheduled day and it is still open.");
             }
+            case SECOND_BRAIN_WEEKLY_REVIEW, SECOND_BRAIN_DRIFT -> throw notANudge(nudge);
         };
+    }
+
+    // ---- Second Brain: the week's closing and a drift question ----
+
+    /**
+     * The week's closing, for an account that turned Second Brain mail on and has not opened
+     * the review on the page.
+     *
+     * <p>Unprompted like the nudge, so it owes the reader the same three things: why it came,
+     * a number that makes it concrete, and a way to stop it without signing in. Throws rather
+     * than swallowing, like the nudge and for its reason: the caller records the send only
+     * after this returns.
+     */
+    public void sendSecondBrainWeeklyReview(String to, SecondBrainReviewMail review, String unsubscribeToken,
+                                            String language) {
+        boolean pt = normalizeLanguage(language).equals("pt");
+        String subject = review.percent() == null
+                ? (pt ? "Sua semana no Beyou" : "Your week on Beyou")
+                : (pt ? "Sua semana no Beyou: " + review.percent() + "% da rotina"
+                      : "Your week on Beyou: " + review.percent() + "% of your routine");
+        sendSecondBrainMail(to, subject,
+                pt ? "Sua semana fechou" : "Your week is closed",
+                secondBrainReviewLines(review, pt),
+                pt ? "Abrir a sua semana" : "Open your week",
+                unsubscribeToken, pt, "weekly review");
+    }
+
+    /**
+     * A drift question the person left unanswered in the app. The subject names the thing the
+     * first question is about, because the subject is all most people read.
+     *
+     * @param subjectName the habit's or the goal's name, as the person typed it
+     * @param questions   the open drift questions' own text, already in the account's language
+     */
+    public void sendSecondBrainDrift(String to, String subjectName, List<String> questions,
+                                     String unsubscribeToken, String language) {
+        boolean pt = normalizeLanguage(language).equals("pt");
+        // Control characters are flattened first: the name is user input headed for a mail header.
+        String flat = subjectName == null ? "" : subjectName.replaceAll("\\p{Cntrl}", " ").strip();
+        sendSecondBrainMail(to,
+                (pt ? "Uma pergunta sobre " : "A question about ") + flat,
+                pt ? "O Beyou tem uma pergunta para você" : "Beyou has a question for you",
+                questions,
+                pt ? "Responder no Beyou" : "Answer on Beyou",
+                unsubscribeToken, pt, "drift question");
+    }
+
+    /**
+     * The body of the review mail, one sentence per line: the routine against the week before,
+     * what slipped, how much held, the goals. The paragraph goes last, when there is one. The
+     * record this reads has no mood in it, so none can end up here.
+     */
+    private static List<String> secondBrainReviewLines(SecondBrainReviewMail review, boolean pt) {
+        List<String> lines = new java.util.ArrayList<>();
+        if (review.percent() != null) {
+            String line = pt
+                    ? "Você fez " + review.percent() + "% da sua rotina."
+                    : "You did " + review.percent() + "% of your routine.";
+            if (review.previousPercent() != null) {
+                line += pt
+                        ? " Na semana anterior foram " + review.previousPercent() + "%."
+                        : " The week before it was " + review.previousPercent() + "%.";
+            }
+            lines.add(line);
+        }
+        if (!review.slipping().isEmpty()) {
+            lines.add((pt ? "Ficaram para trás: " : "Slipping: ") + String.join(", ", review.slipping()) + ".");
+        }
+        if (review.steady() == 1) {
+            lines.add(pt ? "1 item se manteve firme a semana toda." : "1 item held steady all week.");
+        } else if (review.steady() > 1) {
+            lines.add(review.steady()
+                    + (pt ? " itens se mantiveram firmes a semana toda." : " items held steady all week."));
+        }
+        if (!review.completed().isEmpty()) {
+            lines.add((pt ? "Metas concluídas: " : "Goals completed: ")
+                    + String.join(", ", review.completed()) + ".");
+        }
+        if (!review.moved().isEmpty()) {
+            List<String> moved = review.moved().stream().map(goal -> {
+                String unit = goal.unit() == null || goal.unit().isBlank() ? "" : " " + goal.unit().strip();
+                return goal.name() + (pt
+                        ? " (de " + mailNumber(goal.from(), true) + " para " + mailNumber(goal.to(), true) + unit + ")"
+                        : " (" + mailNumber(goal.from(), false) + " to " + mailNumber(goal.to(), false) + unit + ")");
+            }).toList();
+            lines.add((pt ? "Metas que andaram: " : "Goals that moved: ") + String.join(", ", moved) + ".");
+        }
+        if (review.paragraph() != null && !review.paragraph().isBlank()) {
+            lines.add(review.paragraph().strip());
+        }
+        if (lines.isEmpty()) {
+            lines.add(pt ? "O fechamento da sua semana está pronto." : "Your week's closing is ready.");
+        }
+        return lines;
+    }
+
+    /** A count without a trailing .0, and with a decimal comma in Portuguese. */
+    private static String mailNumber(double value, boolean pt) {
+        String text = value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
+        return pt ? text.replace('.', ',') : text;
+    }
+
+    /**
+     * One Second Brain mail: a headline, the lines as paragraphs, a button to the Second Brain
+     * page and the way out. The nudge's layout, since both arrive unprompted and should read
+     * as the same sender.
+     *
+     * <p>The unsubscribe link is the nudge's own, and it turns the nudges off too
+     * ({@code NotificationPreferencesService.unsubscribeByToken}). The footer says so, because
+     * a link that stops more than it claims is the kind of surprise that gets a sender marked
+     * as spam.
+     *
+     * @param lines plain text, escaped here: they carry names, questions and a paragraph the
+     *              person or a model wrote
+     */
+    private void sendSecondBrainMail(String to, String subject, String headline, List<String> lines, String cta,
+                                     String unsubscribeToken, boolean pt, String what) {
+        try {
+            String unsubscribeLink = frontendLink("/unsubscribe?token=" + unsubscribeToken);
+            String footer = (pt
+                    ? "Você recebeu este e-mail porque ligou os e-mails do Segundo Cérebro. "
+                      + "<a href=\"%s\" style=\"color:#6b7280;\">Desligar</a>: os e-mails sobre a sua rotina "
+                      + "param junto. Os e-mails que você pede, como a troca de senha, continuam chegando."
+                    : "You are getting this because you turned on Second Brain emails. "
+                      + "<a href=\"%s\" style=\"color:#6b7280;\">Turn them off</a>, and the emails about your "
+                      + "routine stop with them. Emails you ask for, like password resets, still work.")
+                    .formatted(unsubscribeLink);
+            StringBuilder paragraphs = new StringBuilder();
+            for (String line : lines) {
+                paragraphs.append("<p style=\"color:#374151;line-height:1.6;\">").append(escape(line)).append("</p>\n");
+            }
+
+            MimeMessage mimeMessage = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
+            helper.setTo(to);
+            helper.setFrom(fromAddress);
+            helper.setSubject(subject);
+            helper.setText("""
+                    <html>
+                    <body style="margin:0;padding:0;background-color:#f5f7fa;font-family:Arial,Helvetica,sans-serif;">
+                        <table width="100%%" cellpadding="0" cellspacing="0" style="padding:40px 0;">
+                            <tr>
+                                <td align="center">
+                                    <table width="600" cellpadding="0" cellspacing="0"
+                                           style="background:#ffffff;border-radius:16px;padding:40px;box-shadow:0 10px 30px rgba(0,0,0,0.08);">
+
+                                        <tr>
+                                            <td align="center" style="padding-bottom:20px;">
+                                                <h1 style="margin:0;color:#0082E1;">Beyou</h1>
+                                            </td>
+                                        </tr>
+
+                                        <tr>
+                                            <td style="padding-top:10px;">
+                                                <h2 style="color:#111827;">%s</h2>
+                                                %s
+                                                <div style="text-align:center;margin:30px 0;">
+                                                    <a href="%s"
+                                                       style="background-color:#0082E1;
+                                                              color:#ffffff;
+                                                              padding:14px 28px;
+                                                              text-decoration:none;
+                                                              border-radius:10px;
+                                                              font-weight:bold;
+                                                              display:inline-block;">%s</a>
+                                                </div>
+                                            </td>
+                                        </tr>
+
+                                        <tr>
+                                            <td style="padding-top:10px;border-top:1px solid #e5e7eb;">
+                                                <p style="color:#6b7280;font-size:12px;line-height:1.6;margin:16px 0 0 0;">%s</p>
+                                            </td>
+                                        </tr>
+
+                                        <tr>
+                                            <td align="center" style="padding-top:24px;">
+                                                <p style="color:#9ca3af;font-size:11px;margin:0;">Beyou &copy; %s</p>
+                                            </td>
+                                        </tr>
+
+                                    </table>
+                                </td>
+                            </tr>
+                        </table>
+                    </body>
+                    </html>
+                    """.formatted(escape(headline), paragraphs, frontendLink("/second-brain"), escape(cta),
+                            footer, Year.now()), true);
+
+            // The header mail clients read to offer their own "unsubscribe" button, as on the nudge.
+            mimeMessage.addHeader("List-Unsubscribe", "<" + unsubscribeLink + ">");
+
+            mailSender.send(mimeMessage);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to send Second Brain " + what, e);
+        }
     }
 
     private static final DateTimeFormatter REMINDER_TIME = DateTimeFormatter.ofPattern("HH:mm");

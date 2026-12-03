@@ -38,12 +38,17 @@ public class AgentSystemPromptTest {
         params.put("userContext", "(none yet)");
         params.put("userChatContext", "(none yet)");
         params.put("secondBrainProfile", "- Objective: Pass the visa interview");
+        params.put("secondBrainIntention", INTENTION_LINE);
         params.put("memorySubjects", "\"Gym\", \"Read before bed\"");
         params.put("currentPage", "/focus");
         params.put("focusItem", "3f1a6f1e-0000-4000-8000-000000000001");
         params.put("today", "2026-08-30 (Sunday), 14:05");
         return params;
     }
+
+    /** The line {@code SecondBrainService.intentionForChat} hands over when the week has an intention. */
+    private static final String INTENTION_LINE =
+            "- What the user said they want from this week: \"Train on Tuesday instead\"";
 
     private static String template() throws IOException {
         return StreamUtils.copyToString(
@@ -62,6 +67,30 @@ public class AgentSystemPromptTest {
                 "the Second Brain profile is the general layer every chat starts from");
         assertTrue(rendered.contains("Things with notes: \"Gym\", \"Read before bed\"."),
                 "the names of the things with notes tell the agent when to call readItemNotes");
+    }
+
+    /**
+     * What the person said they want from the week rides right under the profile, on every turn,
+     * so "how is my week going" is answered against it. With no intention the service hands over
+     * an empty string and the prompt carries no trace of the line.
+     */
+    @Test
+    void theWeeksIntentionFollowsTheProfileAndIsAbsentWithNone() throws IOException {
+        String rendered = StTemplateRenderer.builder().build().apply(template(), params());
+        assertTrue(rendered.contains("- Objective: Pass the visa interview\n" + INTENTION_LINE), rendered);
+
+        Map<String, Object> none = params();
+        none.put("secondBrainIntention", "");
+        String without = StTemplateRenderer.builder().build().apply(template(), none);
+        assertFalse(without.contains("want from this week"), without);
+        assertFalse(without.contains("{"), "an unrendered placeholder is left in: " + without);
+    }
+
+    /** The week tool is taught, so "how was my week" is read from the page's numbers and not guessed. */
+    @Test
+    void thePromptTeachesTheWeekTool() throws IOException {
+        String rendered = StTemplateRenderer.builder().build().apply(template(), params());
+        assertTrue(rendered.contains("readSecondBrainWeek"), rendered);
     }
 
     /**

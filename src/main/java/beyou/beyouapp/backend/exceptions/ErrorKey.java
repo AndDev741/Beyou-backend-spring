@@ -57,6 +57,11 @@ public enum ErrorKey {
     SECOND_BRAIN_NOTE_NOT_FOUND,
     // Keeping or discarding a sentence the old hidden note does not hold (any more). 404.
     SECOND_BRAIN_OLD_NOTE_LINE_NOT_FOUND,
+    // A weekly review that is not the caller's, or does not exist. 404, like the facts' key.
+    SECOND_BRAIN_REVIEW_NOT_FOUND,
+    // Setting the intention on a review that is not the last closed week's. 409: an intention is
+    // for the week ahead, and that review's week ahead is already over.
+    SECOND_BRAIN_REVIEW_CLOSED,
     MOOD_NOT_FOUND,
     // A mood is a report, not a plan: MoodService refuses days after the owner's today.
     MOOD_FUTURE_DATE,

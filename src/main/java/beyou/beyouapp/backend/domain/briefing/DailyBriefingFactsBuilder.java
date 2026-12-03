@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +38,7 @@ import beyou.beyouapp.backend.domain.routine.schedule.ScheduledOnDayResolver;
 import beyou.beyouapp.backend.domain.routine.snapshot.RoutineSnapshot;
 import beyou.beyouapp.backend.domain.routine.snapshot.RoutineSnapshotRepository;
 import beyou.beyouapp.backend.domain.routine.snapshot.SnapshotCheck;
+import beyou.beyouapp.backend.domain.routine.snapshot.SnapshotItemType;
 import beyou.beyouapp.backend.domain.routine.snapshot.XpDecayCalculator;
 import beyou.beyouapp.backend.domain.routine.specializedRoutines.DiaryRoutine;
 import beyou.beyouapp.backend.domain.routine.specializedRoutines.DiaryRoutineRepository;
@@ -323,7 +325,12 @@ public class DailyBriefingFactsBuilder {
      * today's mind). Read once and shared by both goal lists below.
      */
     private List<Goal> openGoals(User user) {
-        return goalRepository.findAllByUserId(user.getId()).orElseGet(List::of).stream()
+        return openGoals(goalRepository.findAllByUserId(user.getId()).orElseGet(List::of));
+    }
+
+    /** The filter of {@link #openGoals(User)} over goals the caller already read. */
+    private static List<Goal> openGoals(List<Goal> goals) {
+        return goals.stream()
                 .filter(goal -> goal.getStatus() != GoalStatus.COMPLETED)
                 .filter(goal -> !Boolean.TRUE.equals(goal.getComplete()))
                 .filter(goal -> goal.getArchivedAt() == null)
@@ -363,6 +370,11 @@ public class DailyBriefingFactsBuilder {
      * three. It still fills a slot nothing else wants.
      */
     private List<GoalAhead> goalsAhead(List<Goal> openGoals, LocalDate today) {
+        return ranked(openGoals, today).stream().limit(MAX_GOALS_AHEAD).toList();
+    }
+
+    /** Every open goal with its pace, in the order {@link #goalsAhead} ranks them. No cap. */
+    private List<GoalAhead> ranked(List<Goal> openGoals, LocalDate today) {
         Comparator<Goal> staleLast = Comparator.comparing(
                 goal -> ChronoUnit.DAYS.between(today, goal.getEndDate()) < -GOAL_HORIZON_DAYS);
         Comparator<Goal> byDistance = Comparator.comparingLong(
@@ -372,18 +384,20 @@ public class DailyBriefingFactsBuilder {
         return openGoals.stream()
                 .sorted(staleLast.thenComparing(byDistance).thenComparing(upcomingFirst)
                         .thenComparing(Goal::getEndDate))
-                .limit(MAX_GOALS_AHEAD)
                 .map(goal -> toGoalAhead(goal, today))
                 .toList();
     }
 
     /**
-     * {@link #goalsAhead(List, LocalDate)} on its own, for Second Brain, which shows where the
-     * goals are heading without building a whole briefing around them.
+     * Every open goal with an end date and its pace, ranked the way {@link #goalsAhead} ranks
+     * them and not cut to {@link #MAX_GOALS_AHEAD}, from goals the caller already read.
+     *
+     * <p>For Second Brain. Its page shows the first {@link #MAX_GOALS_AHEAD} of this list, which
+     * is exactly the briefing's {@code goalsAhead}, and its weekly review names every goal that
+     * is behind. Taking the goals as a parameter lets it read them once for both.
      */
-    @Transactional(readOnly = true)
-    public List<GoalAhead> goalsAhead(User user, LocalDate today) {
-        return goalsAhead(openGoals(user), today);
+    public List<GoalAhead> openGoalsRanked(List<Goal> goals, LocalDate today) {
+        return ranked(openGoals(goals), today);
     }
 
     private GoalAhead toGoalAhead(Goal goal, LocalDate today) {
@@ -519,45 +533,18 @@ public class DailyBriefingFactsBuilder {
                 .filter(s -> s.getSnapshotDate().isBefore(weekStart))
                 .toList();
 
-        // Keyed by the live item when the snapshot kept its id, by name otherwise, so a habit
-        // that sits in two routines still reads as one habit. Snapshots arrive oldest first,
-        // so the name kept is the most recent one, which is what the user calls it now.
-        // Every time an item came up counts, skips included: the percentage above leaves skips
-        // out because one skip is a choice, but these lists look for patterns, and an item
-        // skipped day after day is a habit being dropped. [asked, checked, skipped]
-        Map<String, int[]> counts = new LinkedHashMap<>();
-        Map<String, String> names = new HashMap<>();
-        for (RoutineSnapshot snapshot : thisWeek) {
-            for (SnapshotCheck check : snapshot.getChecks()) {
-                String key = itemKey(check);
-                int[] tally = counts.computeIfAbsent(key, k -> new int[3]);
-                tally[0]++;
-                if (check.isChecked()) {
-                    tally[1]++;
-                } else if (check.isSkipped()) {
-                    tally[2]++;
-                }
-                names.put(key, check.getItemName());
-            }
-        }
-        List<WeekSignals.ItemPattern> patterns = counts.entrySet().stream()
-                .map(e -> new WeekSignals.ItemPattern(
-                        names.get(e.getKey()), e.getValue()[0], e.getValue()[1], e.getValue()[2]))
+        List<WeekSignals.ItemPattern> patterns = tallyItems(thisWeek).stream()
+                .map(ItemTally::pattern)
                 .toList();
 
-        // Slipping: not done at least twice, and on at least half the times it came up. Both
-        // conditions, because one miss in two is noise and two misses in fourteen are fine.
         List<WeekSignals.ItemPattern> slipping = patterns.stream()
-                .filter(p -> p.missed() >= 2 && p.missed() * 2 >= p.asked())
-                .sorted(Comparator.comparingInt(WeekSignals.ItemPattern::missed).reversed()
-                        .thenComparing(WeekSignals.ItemPattern::name))
+                .filter(DailyBriefingFactsBuilder::isSlipping)
+                .sorted(MOST_MISSED_FIRST)
                 .limit(MAX_PATTERNS)
                 .toList();
-        // Steady: done every time, so a skip takes an item off this list.
         List<WeekSignals.ItemPattern> steady = patterns.stream()
-                .filter(p -> p.asked() >= STEADY_MIN_TIMES && p.missed() == 0)
-                .sorted(Comparator.comparingInt(WeekSignals.ItemPattern::asked).reversed()
-                        .thenComparing(WeekSignals.ItemPattern::name))
+                .filter(DailyBriefingFactsBuilder::isSteady)
+                .sorted(MOST_ASKED_FIRST)
                 .limit(MAX_PATTERNS)
                 .toList();
 
@@ -575,11 +562,91 @@ public class DailyBriefingFactsBuilder {
                 moodDays);
     }
 
-    private static String itemKey(SnapshotCheck check) {
+    /**
+     * One routine item across some days, with what tells it apart from the others.
+     *
+     * @param key     {@link #itemKey}, the same on every day the item came up
+     * @param type    habit or task
+     * @param itemId  the habit's or the task's id when the snapshot kept it, null otherwise
+     * @param pattern its name and counts over those days
+     */
+    public record ItemTally(String key, SnapshotItemType type, UUID itemId, WeekSignals.ItemPattern pattern) {}
+
+    /**
+     * What identifies a routine item from one day to the next: the live habit or task when the
+     * snapshot kept its id, the name otherwise. A habit that sits in two routines is one item.
+     */
+    public static String itemKey(SnapshotCheck check) {
         return check.getOriginalItemId() != null
                 ? check.getItemType() + ":" + check.getOriginalItemId()
                 : check.getItemType() + ":name:" + check.getItemName();
     }
+
+    /**
+     * Every item of these snapshots with its counts, in the order each first came up.
+     *
+     * <p>Snapshots arrive oldest first, so the name kept is the most recent one, which is what
+     * the user calls it now. Every time an item came up counts, skips included: a percentage
+     * leaves skips out because one skip is a choice, but these counts feed the slipping and
+     * steady lists, which look for patterns, and an item skipped day after day is a habit being
+     * dropped.
+     *
+     * <p>Public and static, like {@link #buildSignals}: Second Brain counts its weeks and its
+     * drift with this, so an item is the same item on its page as in the morning dialog.
+     */
+    public static List<ItemTally> tallyItems(List<RoutineSnapshot> snapshots) {
+        // [asked, checked, skipped]
+        Map<String, int[]> counts = new LinkedHashMap<>();
+        Map<String, SnapshotCheck> latest = new HashMap<>();
+        for (RoutineSnapshot snapshot : snapshots) {
+            for (SnapshotCheck check : snapshot.getChecks()) {
+                String key = itemKey(check);
+                int[] tally = counts.computeIfAbsent(key, k -> new int[3]);
+                tally[0]++;
+                if (check.isChecked()) {
+                    tally[1]++;
+                } else if (check.isSkipped()) {
+                    tally[2]++;
+                }
+                latest.put(key, check);
+            }
+        }
+        return counts.entrySet().stream()
+                .map(e -> {
+                    SnapshotCheck check = latest.get(e.getKey());
+                    return new ItemTally(e.getKey(), check.getItemType(), check.getOriginalItemId(),
+                            new WeekSignals.ItemPattern(check.getItemName(),
+                                    e.getValue()[0], e.getValue()[1], e.getValue()[2]));
+                })
+                .toList();
+    }
+
+    /**
+     * Slipping: not done at least twice, and on at least half the times it came up. Both
+     * conditions, because one miss in two is noise and two misses in fourteen are fine.
+     *
+     * <p>The one definition of slipping. The briefing's narrator, Second Brain's routine block,
+     * its weekly review and its drift list all call this, so none of them can disagree about
+     * whether the same week of the same item is slipping.
+     */
+    public static boolean isSlipping(WeekSignals.ItemPattern pattern) {
+        return pattern.missed() >= 2 && pattern.missed() * 2 >= pattern.asked();
+    }
+
+    /** Steady: done every time over at least {@link #STEADY_MIN_TIMES}, so one skip takes an item off. */
+    public static boolean isSteady(WeekSignals.ItemPattern pattern) {
+        return pattern.asked() >= STEADY_MIN_TIMES && pattern.missed() == 0;
+    }
+
+    /** How a slipping list is ordered: the most misses first, then by name. */
+    public static final Comparator<WeekSignals.ItemPattern> MOST_MISSED_FIRST =
+            Comparator.comparingInt(WeekSignals.ItemPattern::missed).reversed()
+                    .thenComparing(WeekSignals.ItemPattern::name);
+
+    /** How a steady list is ordered: the most times first, then by name. */
+    public static final Comparator<WeekSignals.ItemPattern> MOST_ASKED_FIRST =
+            Comparator.comparingInt(WeekSignals.ItemPattern::asked).reversed()
+                    .thenComparing(WeekSignals.ItemPattern::name);
 
     /** Checked over asked, skips out of both. Null when nothing was asked at all. */
     private static Integer completionPercent(List<RoutineSnapshot> snapshots) {
@@ -596,10 +663,23 @@ public class DailyBriefingFactsBuilder {
                 }
             }
         }
-        return asked == 0 ? null : (int) Math.round(checked * 100d / asked);
+        return percent(checked, asked);
     }
 
-    private static Double averageMood(Map<LocalDate, Integer> moods, LocalDate from, LocalDate to) {
+    /**
+     * A completion percentage: what was checked over what was asked and not skipped, rounded.
+     * Null when nothing was asked, because zero of zero is not zero percent.
+     *
+     * <p>The one rounding every routine percentage goes through, here and in Second Brain.
+     *
+     * @param answered times asked with the skips already taken out
+     */
+    public static Integer percent(int checked, int answered) {
+        return answered <= 0 ? null : (int) Math.round(checked * 100d / answered);
+    }
+
+    /** The mean of the levels logged from {@code from} to {@code to}, one decimal, null with none. */
+    public static Double averageMood(Map<LocalDate, Integer> moods, LocalDate from, LocalDate to) {
         List<Integer> levels = moods.entrySet().stream()
                 .filter(e -> !e.getKey().isBefore(from) && !e.getKey().isAfter(to))
                 .map(Map.Entry::getValue)

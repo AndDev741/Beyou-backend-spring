@@ -77,6 +77,7 @@ import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactKind;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactOrigin;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNoteOrigin;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNotes;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainService;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainStore;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainSubject;
 import beyou.beyouapp.backend.domain.secondbrain.SecondBrainSubjectType;
@@ -152,6 +153,8 @@ public class Tools {
     private SecondBrainStore secondBrainStore;
     @Autowired
     private SecondBrainNotes secondBrainNotes;
+    @Autowired
+    private SecondBrainService secondBrainService;
     @Autowired
     private Validator validator;
 
@@ -596,6 +599,17 @@ public class Tools {
                     return row;
                 })
                 .toList();
+    }
+
+    @Tool(description = "Read how the user's weeks have been going, from their Second Brain page: the last closed "
+            + "week in numbers (routine, goals, life areas) with the review written about it and what they said "
+            + "they want from the week, the patterns of the last eight weeks (a habit missed on one weekday, one "
+            + "fading or coming back), and what they are drifting from right now. Call it when they ask how their "
+            + "week went, what they keep missing, or why something is slipping. Read only, no arguments")
+    Map<String, Object> readSecondBrainWeek(ToolContext toolContext) {
+        User user = loadUser(toolContext);
+        log.info("AI agent is reading the Second Brain week for user: {}", user.getId());
+        return secondBrainService.weekForAssistant(user);
     }
 
     private static SecondBrainFactKind parseFactKind(String value) {

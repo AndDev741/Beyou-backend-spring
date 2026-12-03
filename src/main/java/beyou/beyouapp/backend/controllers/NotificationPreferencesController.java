@@ -22,8 +22,9 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 /**
- * The engagement-mail switch and the calendar reminder settings: two authenticated endpoints
- * for the settings screen, and one public one for the unsubscribe link inside a message.
+ * The engagement-mail switch, the calendar reminder settings and the Second Brain mail switch:
+ * two authenticated endpoints for the settings screen, and one public one for the unsubscribe
+ * link inside a message.
  *
  * <p>The public endpoint is the whole reason this controller is not part of
  * {@code UserController}. Unsubscribing has to work for somebody who cannot log in —
@@ -58,7 +59,9 @@ public class NotificationPreferencesController {
     }
 
     /**
-     * Turns engagement mail off for the holder of a token, with no session.
+     * Turns engagement mail and Second Brain mail off for the holder of a token, with no
+     * session. The answer's wording predates the second switch and both clients show their
+     * own text, so it is left as it was.
      *
      * <p>POST rather than GET, and the link in the mail points at a page in the app
      * which posts this. A GET would be simpler and is what a mail client can follow

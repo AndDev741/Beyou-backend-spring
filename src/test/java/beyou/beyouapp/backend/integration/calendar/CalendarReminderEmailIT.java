@@ -120,7 +120,7 @@ class CalendarReminderEmailIT extends AbstractIntegrationTest {
     @Test
     @DisplayName("an untimed task's reminder runs off the owner's default time")
     void untimedUsesTheDefaultTime() {
-        preferencesService.update(owner, new UpdateNotificationPreferencesDTO(null, null, null, LocalTime.of(7, 0)));
+        preferencesService.update(owner, new UpdateNotificationPreferencesDTO(null, null, null, LocalTime.of(7, 0), null));
         task("Pay the bill", DAY, null, 0);
 
         // 07:00 in Sao Paulo is 10:00Z, so 11:05Z is past the grace; at the 09:00 default it
@@ -135,12 +135,12 @@ class CalendarReminderEmailIT extends AbstractIntegrationTest {
     @DisplayName("reminder mail off means no mail; engagement mail off does not touch reminders")
     void preferences() {
         task("Sign the lease", DAY, TEN, 0);
-        preferencesService.update(owner, new UpdateNotificationPreferencesDTO(true, false, null, null));
+        preferencesService.update(owner, new UpdateNotificationPreferencesDTO(true, false, null, null, null));
 
         reminderService.sendDue(TEN_SP.plusSeconds(90 * 60));
         verifyNoMailForOwner();
 
-        preferencesService.update(owner, new UpdateNotificationPreferencesDTO(false, true, null, null));
+        preferencesService.update(owner, new UpdateNotificationPreferencesDTO(false, true, null, null, null));
         reminderService.sendDue(TEN_SP.plusSeconds(95 * 60));
         verify(emailService).sendCalendarReminder(eq(owner.getEmail()), any(), any(), any(), any(), any());
     }

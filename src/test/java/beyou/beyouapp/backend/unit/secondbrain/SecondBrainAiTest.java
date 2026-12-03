@@ -49,7 +49,7 @@ import beyou.beyouapp.backend.exceptions.ErrorKey;
 import beyou.beyouapp.backend.user.User;
 
 /**
- * The three model calls against a mocked {@link ChatModel}, with the real prompt files: what
+ * The model calls against a mocked {@link ChatModel}, with the real prompt files: what
  * the model is sent, and how its answer is cut to size before anything can be stored.
  *
  * <p>The real {@code .st} files on purpose. A stray brace in one of them is a template error
@@ -71,7 +71,8 @@ class SecondBrainAiTest {
         ai = new SecondBrainAi(chatModel,
                 new ClassPathResource("prompts/secondBrainInsight.st"),
                 new ClassPathResource("prompts/secondBrainQuestions.st"),
-                new ClassPathResource("prompts/secondBrainFacts.st"));
+                new ClassPathResource("prompts/secondBrainFacts.st"),
+                new ClassPathResource("prompts/secondBrainReview.st"));
     }
 
     // ---- the overview ----
@@ -141,7 +142,8 @@ class SecondBrainAiTest {
         SecondBrainAi onBlank = new SecondBrainAi(blank,
                 new ClassPathResource("prompts/secondBrainInsight.st"),
                 new ClassPathResource("prompts/secondBrainQuestions.st"),
-                new ClassPathResource("prompts/secondBrainFacts.st"));
+                new ClassPathResource("prompts/secondBrainFacts.st"),
+                new ClassPathResource("prompts/secondBrainReview.st"));
         assertUnavailable(() -> onBlank.insight(user("en"), TODAY, "data"));
     }
 
@@ -161,6 +163,11 @@ class SecondBrainAiTest {
         answer("{\"facts\":[]}");
         ai.lasting(user("pt"), TODAY, "How was it?", "fine", List.of(), List.of());
         assertSystemPrompt("language: pt.");
+
+        answer("{\"text\":\"ok\"}");
+        ai.review(user("pt"), TODAY, "THE WEEK\n- something\n");
+        assertSystemPrompt("Respond in this language: pt.");
+        assertThat(lastMessage(MessageType.USER)).startsWith("Write the weekly review from this data.\n<data>\n");
     }
 
     @Test
@@ -311,6 +318,61 @@ class SecondBrainAiTest {
         String sent = lastMessage(MessageType.USER);
         assertThat(sent).startsWith("MODE: NEW_THING");
         assertThat(sent).contains("THING: a routine \"Gym\"");
+    }
+
+    @Test
+    @DisplayName("an answer to a drift question is read in its own mode, and every note goes to the thing asked about")
+    void driftNotesGoToTheThing() {
+        UUID saving = UUID.randomUUID();
+        SecondBrainSubject thing = new SecondBrainSubject(SecondBrainSubjectType.GOAL, saving, "Save 5000");
+        answer("{\"facts\":[],\"notes\":["
+                + "{\"type\":\"HABIT\",\"id\":\"" + UUID.randomUUID() + "\",\"text\":\"The car repair took the money\"},"
+                + "{\"type\":null,\"id\":null,\"text\":\"Back to it in January\"}]}");
+
+        Learned learned = ai.drift(user("en"), TODAY, thing,
+                "The goal \"Save 5000\" has fallen behind its pace. What is holding it back?",
+                "The car repair took it all, I pick it up in January.", List.of());
+
+        assertThat(learned.notes()).containsExactly(
+                new LearnedNote(SecondBrainSubjectType.GOAL, saving, "The car repair took the money"),
+                new LearnedNote(SecondBrainSubjectType.GOAL, saving, "Back to it in January"));
+        assertThat(learned.facts()).isEmpty();
+        String sent = lastMessage(MessageType.USER);
+        assertThat(sent).startsWith("MODE: DRIFT");
+        assertThat(sent).contains("THING: a goal \"Save 5000\"");
+        assertThat(lastMessage(MessageType.SYSTEM)).as("the prompt knows the mode").contains("MODE: DRIFT.");
+    }
+
+    // ---- the weekly review ----
+
+    @Test
+    @DisplayName("the review comes back as one paragraph, cut at the last whole sentence inside 700 characters")
+    void reviewIsOneParagraphCutAtASentence() {
+        answer("{\"text\":\"  A steady week.\\n\\nTry Tuesday next.  \"}");
+        assertThat(ai.review(user("en"), TODAY, "data")).isEqualTo("A steady week. Try Tuesday next.");
+
+        String sentence = "One more sentence that ends in a full stop, ok. ";
+        answer("{\"text\":\"" + sentence.repeat(30).strip() + "\"}");
+        String text = ai.review(user("en"), TODAY, "data");
+
+        assertThat(text.length()).isLessThanOrEqualTo(700);
+        assertThat(text.length()).as("cut near the cap, not far below it").isGreaterThan(700 - 2 * sentence.length());
+        assertThat(text).endsWith("ok.");
+        assertThat((text.length() + 1) % sentence.length()).as("whole sentences only").isZero();
+    }
+
+    @Test
+    @DisplayName("the review is asked for once: a failure, or an empty answer, is the caller's to handle")
+    void reviewIsOneAttempt() {
+        when(chatModel.call(any(Prompt.class))).thenThrow(new IllegalStateException("upstream 502"));
+        assertThatThrownBy(() -> ai.review(user("en"), TODAY, "data")).isInstanceOf(IllegalStateException.class);
+        verify(chatModel, times(1)).call(any(Prompt.class));
+
+        org.mockito.Mockito.reset(chatModel);
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        answer("{\"text\":\"   \"}");
+        assertThatThrownBy(() -> ai.review(user("en"), TODAY, "data"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("no weekly review");
     }
 
     @Test

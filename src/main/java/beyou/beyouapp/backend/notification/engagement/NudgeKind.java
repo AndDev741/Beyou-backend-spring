@@ -1,12 +1,14 @@
 package beyou.beyouapp.backend.notification.engagement;
 
 /**
- * The engagement nudges that exist.
+ * The mails nobody asked for that exist: the engagement nudges, and the two the Second Brain
+ * coach pass sends to an account that opted in.
  *
  * <p><b>Adding a value here is not enough.</b> {@code notification_sends.kind} carries a
- * CHECK constraint listing these names, so a new value needs a migration alongside it —
- * otherwise every send of the new kind fails on insert, at send time, inside a scheduled
- * job nobody is watching.
+ * CHECK constraint listing these names ({@code ck_notification_sends_kind}, last widened in
+ * V49), so a new value needs a migration alongside it. Without one every send of the new kind
+ * fails on insert, at send time, inside a scheduled job nobody is watching: the mail has
+ * already gone out by then, nothing records it, and the next pass sends it again.
  *
  * <p>The name is stored, not the ordinal, so these may be reordered but not renamed: a
  * rename orphans every row already written and silently re-opens the per-day dedupe for
@@ -35,5 +37,19 @@ public enum NudgeKind {
      * reprimand for a day that is still in progress. Tied to the record, it is a warning
      * about losing something the person actually built.
      */
-    STREAK_RECORD_AT_RISK
+    STREAK_RECORD_AT_RISK,
+
+    /**
+     * The week's closing, mailed once after the week ends to an account that turned Second
+     * Brain mail on and has not opened the review on the page. Sent by
+     * {@code SecondBrainCoachService}, never through {@code NudgeEligibility}: it has its own
+     * switch ({@code second_brain_email}) and shares only the send log and the daily cap.
+     */
+    SECOND_BRAIN_WEEKLY_REVIEW,
+
+    /**
+     * A drift question the person left unanswered in the app for two days. Same sender and
+     * same switch as the weekly review.
+     */
+    SECOND_BRAIN_DRIFT
 }

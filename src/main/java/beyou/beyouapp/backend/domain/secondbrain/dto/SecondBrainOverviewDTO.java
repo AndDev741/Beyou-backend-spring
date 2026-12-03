@@ -20,6 +20,16 @@ import beyou.beyouapp.backend.domain.briefing.dto.GoalAhead;
  * @param memory      the notes about the person's things, grouped by category; empty with none
  * @param oldNote     the hidden note the assistant kept before step 2, one sentence per line,
  *                    for the person to keep or discard; empty once it is gone
+ * @param review      the newest stored weekly review, whichever week it closes; null with none
+ * @param reviewDue   whether the page should ask for the last closed week's review to be
+ *                    written: the week has something to say and has no review, or has one
+ *                    whose paragraph is still missing and can be written now
+ * @param weeks       the eight closed weeks ending with the last closed one, oldest first.
+ *                    Empty when ROUTINES is off
+ * @param patterns    what those eight weeks show, at most six. Empty when ROUTINES is off
+ * @param drift       what the person is moving away from now, at most three
+ * @param emailAlerts whether the weekly review and drift questions are also mailed
+ *                    ({@code notification_preferences.second_brain_email})
  */
 public record SecondBrainOverviewDTO(
     SecondBrainInsightDTO insight,
@@ -31,7 +41,13 @@ public record SecondBrainOverviewDTO(
     List<SecondBrainSourceDTO> sources,
     boolean aiAvailable,
     List<SecondBrainMemoryGroupDTO> memory,
-    List<String> oldNote
+    List<String> oldNote,
+    SecondBrainWeeklyReviewDTO review,
+    boolean reviewDue,
+    List<SecondBrainWeekPointDTO> weeks,
+    List<SecondBrainPatternDTO> patterns,
+    List<SecondBrainDriftItemDTO> drift,
+    boolean emailAlerts
 ) {
 
     /**
@@ -44,5 +60,15 @@ public record SecondBrainOverviewDTO(
             List<SecondBrainQuestionDTO> questions, List<SecondBrainFactDTO> facts,
             List<SecondBrainSourceDTO> sources, boolean aiAvailable) {
         this(insight, goalsAhead, routine, areas, questions, facts, sources, aiAvailable, List.of(), List.of());
+    }
+
+    /** The page as it was before the weekly review, the patterns and the drift list. Same reason. */
+    public SecondBrainOverviewDTO(SecondBrainInsightDTO insight, List<GoalAhead> goalsAhead,
+            SecondBrainRoutineDTO routine, List<SecondBrainAreaDTO> areas,
+            List<SecondBrainQuestionDTO> questions, List<SecondBrainFactDTO> facts,
+            List<SecondBrainSourceDTO> sources, boolean aiAvailable,
+            List<SecondBrainMemoryGroupDTO> memory, List<String> oldNote) {
+        this(insight, goalsAhead, routine, areas, questions, facts, sources, aiAvailable, memory, oldNote,
+                null, false, List.of(), List.of(), List.of(), false);
     }
 }

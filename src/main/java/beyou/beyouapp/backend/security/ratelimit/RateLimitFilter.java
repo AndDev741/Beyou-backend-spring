@@ -133,13 +133,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     /**
-     * The Second Brain routes that can call the model: the question refill, an answer, and the
-     * overview refresh. Named one by one, so the cheap writes beside them (the switches, the
-     * facts, a skip) stay in the generic write bucket.
+     * The Second Brain routes that can call the model: the question refill, an answer, the
+     * overview refresh and the weekly review write. Named one by one, so the cheap writes
+     * beside them (the switches, the facts, a skip, a review marked seen, an intention) stay in
+     * the generic write bucket.
      */
     private static boolean isSecondBrainLlmPath(String path) {
         return path.equals("/second-brain/questions/refill")
                 || path.equals("/second-brain/insight/refresh")
+                || path.equals("/second-brain/reviews/write")
                 || (path.startsWith("/second-brain/questions/") && path.endsWith("/answer"));
     }
 
@@ -220,7 +222,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createAgentChatBucket());
         } else if ("POST".equals(method) && isSecondBrainLlmPath(path)) {
             // The agent's quota shape under a key of its own, like onboarding above. One key for
-            // all three routes, so alternating between them cannot buy a second budget.
+            // all four routes, so alternating between them cannot buy a second budget.
             String userId = getUserIdFromRequest(request);
             if (userId == null) {
                 filterChain.doFilter(request, response);

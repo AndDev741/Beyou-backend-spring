@@ -102,4 +102,28 @@ class SecondBrainMemoryTextTest {
         assertThatThrownBy(() -> SecondBrainQuestionKind.newThingText(SecondBrainSubjectType.LOOSE, "x", "en"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    // ---- the DRIFT question ----
+
+    @Test
+    @DisplayName("a drift question quotes the thing and its numbers, in the account's language, and cuts the name")
+    void driftQuestionsInBothLanguages() {
+        assertThat(SecondBrainQuestionKind.driftHabitText("Gym", 1, 5, "en"))
+                .isEqualTo("You did \"Gym\" 1 of the last 5 times it came up. Did you stop, or is something else going on?");
+        // No pronoun for the habit: "ela" and "ele" would each be wrong for half the names.
+        assertThat(SecondBrainQuestionKind.driftHabitText("Academia", 1, 5, "pt"))
+                .isEqualTo("Você fez \"Academia\" 1 das últimas 5 vezes. Parou, ou aconteceu outra coisa?");
+        assertThat(SecondBrainQuestionKind.driftGoalText("Save 5000", "en"))
+                .isEqualTo("The goal \"Save 5000\" has fallen behind its pace. What is holding it back?");
+        assertThat(SecondBrainQuestionKind.driftGoalText("Juntar 5000", "pt"))
+                .isEqualTo("A meta \"Juntar 5000\" ficou para trás do ritmo. O que está segurando?");
+
+        String text = SecondBrainQuestionKind.driftGoalText("Read\n" + "y".repeat(200), "en");
+        assertThat(text.substring(text.indexOf('"') + 1, text.lastIndexOf('"')))
+                .hasSize(SecondBrainQuestionKind.NEW_THING_NAME_MAX).startsWith("Read y");
+        assertThat(SecondBrainQuestionKind.DRIFT.isAboutThing()).isTrue();
+        assertThat(SecondBrainQuestionKind.NEW_THING.isAboutThing()).isTrue();
+        assertThat(SecondBrainQuestionKind.CHECK_IN.isAboutThing()).isFalse();
+        assertThat(SecondBrainQuestionKind.DRIFT.fixedText("en")).as("worded per thing, like NEW_THING").isNull();
+    }
 }

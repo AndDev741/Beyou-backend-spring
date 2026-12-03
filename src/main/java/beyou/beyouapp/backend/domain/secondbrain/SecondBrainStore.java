@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import beyou.beyouapp.backend.domain.common.UserDateResolver;
 import beyou.beyouapp.backend.domain.routine.schedule.ScheduledOnDayResolver;
 import beyou.beyouapp.backend.domain.routine.specializedRoutines.DiaryRoutineRepository;
+import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainDriftItemDTO;
 import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainFactDTO;
 import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainInsightDTO;
 import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainOldNoteResultDTO;
@@ -51,6 +52,11 @@ import lombok.RequiredArgsConstructor;
  *       {@link SecondBrainQuestion#MAX_OPEN} open questions.</b> Counted under
  *       {@link SecondBrainFactRepository#lockProfile}, so two writes at once cannot both fit.</li>
  *   <li><b>A question closes once.</b> Answer and skip read it under a row lock.</li>
+ *   <li><b>A WAITING question is nobody's business but the refill's.</b> It is not open, it is
+ *       not counted, and no read here returns it; {@link #seed} is what opens it.</li>
+ *   <li><b>When a DRIFT question is asked</b> ({@link #askDriftDue}): only of an account that
+ *       uses the page, never about the same thing twice in {@link #DRIFT_COOL_DOWN}, and never
+ *       past {@link #MAX_OPEN_DRIFT} open. The refill and the coach pass both go through it.</li>
  * </ol>
  *
  * <p>Not cached, like quick notes and mood: every read is one indexed query over a few dozen
@@ -66,6 +72,14 @@ public class SecondBrainStore {
     static final int RECENT_QUESTIONS = 15;
     /** How many of the latest answers the overview reads. */
     static final int RECENT_ANSWERS = 8;
+    /**
+     * How long after a DRIFT question about a thing before another may be asked about it,
+     * whatever became of the first. A person who answered "I stopped" must not be asked again
+     * next Monday, and one who skipped it said they would rather not.
+     */
+    static final Duration DRIFT_COOL_DOWN = Duration.ofDays(21);
+    /** DRIFT questions open at once. Three "did you stop?" in a row is an interrogation. */
+    static final int MAX_OPEN_DRIFT = 2;
 
     private static final List<SecondBrainQuestionKind> SEEDS = List.of(
             SecondBrainQuestionKind.PROFILE_OBJECTIVES,
@@ -93,6 +107,15 @@ public class SecondBrainStore {
     /** The account's own day, on this store's clock, so "today" and "now" cannot disagree. */
     public LocalDate today(User user) {
         return UserDateResolver.today(user, clock);
+    }
+
+    /**
+     * Whether the account uses Second Brain: it has a question of any kind, which only opening
+     * the page writes. Nothing is asked of, written for or mailed to an account that does not.
+     */
+    @Transactional(readOnly = true)
+    public boolean usesSecondBrain(UUID userId) {
+        return questionRepository.existsByUserId(userId);
     }
 
     // ---- sources ----
@@ -257,11 +280,22 @@ public class SecondBrainStore {
                 .stream().map(mapper::toDTO).toList();
     }
 
-    /** The last {@link #RECENT_QUESTIONS} questions, newest first, whatever became of them. */
+    /**
+     * The last {@link #RECENT_QUESTIONS} questions that were asked, newest first, whatever
+     * became of them. A WAITING one was not asked yet and is left out.
+     */
     @Transactional(readOnly = true)
     public List<SecondBrainQuestionDTO> recentQuestions(UUID userId) {
-        return questionRepository.findByUserIdOrderByCreatedAtDescIdAsc(userId, Limit.of(RECENT_QUESTIONS))
+        return questionRepository.findByUserIdAndStatusNotOrderByCreatedAtDescIdAsc(
+                        userId, SecondBrainQuestionStatus.WAITING, Limit.of(RECENT_QUESTIONS))
                 .stream().map(mapper::toDTO).toList();
+    }
+
+    /** The OPEN drift questions, oldest first, with the thing each is about. For the coach pass. */
+    @Transactional(readOnly = true)
+    public List<SecondBrainQuestion> openDriftQuestions(UUID userId) {
+        return questionRepository.findByUserIdAndKindAndStatusOrderByCreatedAtAscIdAsc(
+                userId, SecondBrainQuestionKind.DRIFT, SecondBrainQuestionStatus.OPEN);
     }
 
     /**
@@ -274,15 +308,25 @@ public class SecondBrainStore {
     public record RefillPlan(int followUpRoom, Set<SecondBrainSource> enabled) {}
 
     /**
-     * The part of a refill that needs no model: the seeds, then the daily check-in, never past
-     * {@link SecondBrainQuestion#MAX_OPEN} open questions.
+     * The part of a refill that needs no model, never past {@link SecondBrainQuestion#MAX_OPEN}
+     * open questions, in this order:
+     * <ol>
+     *   <li>WAITING questions are opened, oldest first, while there is room. First, so a
+     *       question that has been in line since last week is not overtaken by one written
+     *       now.</li>
+     *   <li>The seeds. A seed is asked when the profile has no fact of its kind and that seed
+     *       was never asked before, answered or skipped.</li>
+     *   <li>The DRIFT questions due ({@link #askDriftDue}).</li>
+     *   <li>The check-in, once per day of the account's own calendar, when ROUTINES is on and
+     *       a routine runs that day.</li>
+     * </ol>
      *
-     * <p>A seed is asked when the profile has no fact of its kind and that seed was never asked
-     * before, answered or skipped. The check-in is asked once per day of the account's own
-     * calendar, when ROUTINES is on and a routine runs that day.
+     * @param drift what the person is drifting from now, read by the caller before this
+     *              transaction opened ({@code SecondBrainSignals.drift}); the rules that decide
+     *              which of them get a question are read here, under the lock
      */
     @Transactional
-    public RefillPlan seed(User user) {
+    public RefillPlan seed(User user, List<SecondBrainDriftItemDTO> drift) {
         UUID userId = user.getId();
         lockProfile(userId);
 
@@ -291,6 +335,15 @@ public class SecondBrainStore {
         String language = UserLanguage.forPrompt(user);
         int open = (int) questionRepository.countByUserIdAndStatus(userId, SecondBrainQuestionStatus.OPEN);
         int asked = 0;
+
+        for (SecondBrainQuestion waiting : questionRepository
+                .findByUserIdAndStatusOrderByCreatedAtAscIdAsc(userId, SecondBrainQuestionStatus.WAITING)) {
+            if (open >= SecondBrainQuestion.MAX_OPEN) {
+                break;
+            }
+            waiting.setStatus(SecondBrainQuestionStatus.OPEN);
+            open++;
+        }
 
         Set<SecondBrainFactKind> known = EnumSet.noneOf(SecondBrainFactKind.class);
         factRepository.findByUserIdOrderByCreatedAtAscIdAsc(userId).forEach(fact -> known.add(fact.getKind()));
@@ -302,9 +355,13 @@ public class SecondBrainStore {
                 continue;
             }
             // A microsecond apart, so "oldest first" keeps the order they were asked in.
-            ask(userId, seed, seed.fixedText(language), now.plus(asked++, ChronoUnit.MICROS));
+            ask(userId, seed, seed.fixedText(language), now.plus(asked++, ChronoUnit.MICROS), null, null);
             open++;
         }
+
+        int driftAsked = askDrift(userId, language, drift, now.plus(asked, ChronoUnit.MICROS), open);
+        asked += driftAsked;
+        open += driftAsked;
 
         Set<SecondBrainSource> enabled = enabledSources(userId);
         Instant dayStart = today.atStartOfDay(UserDateResolver.zoneOf(user)).toInstant();
@@ -314,12 +371,80 @@ public class SecondBrainStore {
                         userId, SecondBrainQuestionKind.CHECK_IN, dayStart)
                 && routineRunsOn(userId, today)) {
             ask(userId, SecondBrainQuestionKind.CHECK_IN,
-                    SecondBrainQuestionKind.CHECK_IN.fixedText(language), now.plus(asked, ChronoUnit.MICROS));
+                    SecondBrainQuestionKind.CHECK_IN.fixedText(language), now.plus(asked, ChronoUnit.MICROS),
+                    null, null);
             open++;
         }
 
         int room = followUpPaused(userId, now) ? 0 : SecondBrainQuestion.MAX_OPEN - open;
         return new RefillPlan(room, enabled);
+    }
+
+    /**
+     * Asks the DRIFT questions that are due, outside a refill: the daily coach pass, for an
+     * account that did not open the page today. Same rules as inside {@link #seed}, because
+     * both end in {@link #askDrift}.
+     *
+     * @return how many questions were asked
+     */
+    @Transactional
+    public int askDriftDue(User user, List<SecondBrainDriftItemDTO> drift) {
+        if (drift.isEmpty()) {
+            return 0;
+        }
+        UUID userId = user.getId();
+        lockProfile(userId);
+        int open = (int) questionRepository.countByUserIdAndStatus(userId, SecondBrainQuestionStatus.OPEN);
+        return askDrift(userId, UserLanguage.forPrompt(user), drift, now(), open);
+    }
+
+    /**
+     * One question for each habit that slipped and each goal that fell behind, in the list's
+     * order, when all of this holds: the account uses the page, there is room under
+     * {@link SecondBrainQuestion#MAX_OPEN}, fewer than {@link #MAX_OPEN_DRIFT} DRIFT questions
+     * are open, no DRIFT question about that thing was written in the last
+     * {@link #DRIFT_COOL_DOWN}, whatever became of it, and none about it is still open,
+     * however old. GONE_QUIET has no thing to ask about and gets no question.
+     *
+     * <p>The caller holds the profile lock. The only place a DRIFT question is written.
+     *
+     * @param open how many questions are open now
+     * @return how many were asked
+     */
+    private int askDrift(UUID userId, String language, List<SecondBrainDriftItemDTO> drift, Instant now, int open) {
+        if (drift.isEmpty() || !questionRepository.existsByUserId(userId)) {
+            return 0;
+        }
+        int openDrift = (int) questionRepository.countByUserIdAndKindAndStatus(
+                userId, SecondBrainQuestionKind.DRIFT, SecondBrainQuestionStatus.OPEN);
+        int asked = 0;
+        for (SecondBrainDriftItemDTO item : drift) {
+            if (open + asked >= SecondBrainQuestion.MAX_OPEN || openDrift + asked >= MAX_OPEN_DRIFT) {
+                break;
+            }
+            if (item.subjectType() == null || item.subjectId() == null
+                    || questionRepository.existsByUserIdAndKindAndSubjectTypeAndSubjectIdAndCreatedAtGreaterThanEqual(
+                            userId, SecondBrainQuestionKind.DRIFT, item.subjectType(), item.subjectId(),
+                            now.minus(DRIFT_COOL_DOWN))
+                    || questionRepository.existsByUserIdAndKindAndSubjectTypeAndSubjectIdAndStatus(
+                            userId, SecondBrainQuestionKind.DRIFT, item.subjectType(), item.subjectId(),
+                            SecondBrainQuestionStatus.OPEN)) {
+                continue;
+            }
+            String text = switch (item.kind()) {
+                case HABIT_SLIPPING -> SecondBrainQuestionKind.driftHabitText(
+                        item.name(), item.checked(), item.asked(), language);
+                case GOAL_BEHIND -> SecondBrainQuestionKind.driftGoalText(item.name(), language);
+                case GONE_QUIET -> null;
+            };
+            if (text == null) {
+                continue;
+            }
+            ask(userId, SecondBrainQuestionKind.DRIFT, text, now.plus(asked, ChronoUnit.MICROS),
+                    item.subjectType(), item.subjectId());
+            asked++;
+        }
+        return asked;
     }
 
     /**
@@ -343,7 +468,8 @@ public class SecondBrainStore {
                 - (int) questionRepository.countByUserIdAndStatus(userId, SecondBrainQuestionStatus.OPEN);
 
         Set<String> alreadyAsked = new HashSet<>();
-        questionRepository.findByUserIdOrderByCreatedAtDescIdAsc(userId, Limit.of(RECENT_QUESTIONS))
+        questionRepository.findByUserIdAndStatusNotOrderByCreatedAtDescIdAsc(
+                        userId, SecondBrainQuestionStatus.WAITING, Limit.of(RECENT_QUESTIONS))
                 .forEach(question -> alreadyAsked.add(question.getText().toLowerCase(Locale.ROOT)));
 
         int asked = 0;
@@ -355,15 +481,16 @@ public class SecondBrainStore {
             if (text.isEmpty() || !alreadyAsked.add(text.toLowerCase(Locale.ROOT))) {
                 continue;
             }
-            ask(userId, SecondBrainQuestionKind.FOLLOW_UP, text, now.plus(asked++, ChronoUnit.MICROS));
+            ask(userId, SecondBrainQuestionKind.FOLLOW_UP, text, now.plus(asked++, ChronoUnit.MICROS), null, null);
             room--;
         }
     }
 
     /**
-     * A question just closed with its answer, and the thing a NEW_THING question was about.
+     * A question just closed with its answer, and the thing a NEW_THING or DRIFT question was
+     * about.
      *
-     * @param subjectType null for every kind but NEW_THING
+     * @param subjectType null for every other kind
      */
     public record Closed(SecondBrainQuestionDTO question, SecondBrainSubjectType subjectType, UUID subjectId) {}
 
@@ -417,11 +544,36 @@ public class SecondBrainStore {
         return insightRepository.existsById(userId);
     }
 
-    /** Replaces the account's overview with a freshly generated one. */
+    /**
+     * Deletes the account's overview, which is how the AI side of the page is turned off:
+     * {@link #hasInsight} is what every model call on the page checks first. With no overview
+     * there is nothing to delete, and that is not an error.
+     */
     @Transactional
-    public SecondBrainInsightDTO saveInsight(UUID userId, SecondBrainVerdict verdict, String text) {
+    public void deleteInsight(UUID userId) {
+        insightRepository.deleteByUserId(userId);
+    }
+
+    /**
+     * Stores a freshly generated overview and answers what the account has afterwards.
+     *
+     * <p>The model was asked with no transaction open and may have taken a minute and a half,
+     * so the account can have changed underneath. One change matters: the person turned the AI
+     * side off ({@link #deleteInsight}) while a rewrite was running. A rewrite therefore only
+     * updates the row it started from. When that row is gone the overview is dropped, and the
+     * answer is "no overview", which is also what the page shows after the switch.
+     *
+     * @param rewrite whether the account had an overview when the model was asked. False for a
+     *                first overview, which is the person starting the AI side and creates the row
+     */
+    @Transactional
+    public SecondBrainInsightDTO saveInsight(UUID userId, SecondBrainVerdict verdict, String text, boolean rewrite) {
         Instant now = now();
-        insightRepository.upsert(userId, text, verdict.name(), now);
+        if (!rewrite) {
+            insightRepository.upsert(userId, text, verdict.name(), now);
+        } else if (insightRepository.rewrite(userId, text, verdict.name(), now) == 0) {
+            return SecondBrainInsightDTO.none();
+        }
         return new SecondBrainInsightDTO(text, verdict, now, false);
     }
 
@@ -509,13 +661,17 @@ public class SecondBrainStore {
                 .anyMatch(routine -> ScheduledOnDayResolver.runsOn(routine, day));
     }
 
-    private void ask(UUID userId, SecondBrainQuestionKind kind, String text, Instant at) {
+    /** @param subjectType the thing a DRIFT question is about, with its id; null for the other kinds */
+    private void ask(UUID userId, SecondBrainQuestionKind kind, String text, Instant at,
+                     SecondBrainSubjectType subjectType, UUID subjectId) {
         SecondBrainQuestion question = new SecondBrainQuestion();
         question.setUserId(userId);
         question.setKind(kind);
         question.setText(text);
         question.setStatus(SecondBrainQuestionStatus.OPEN);
         question.setCreatedAt(at);
+        question.setSubjectType(subjectType);
+        question.setSubjectId(subjectId);
         questionRepository.save(question);
     }
 
@@ -555,8 +711,12 @@ public class SecondBrainStore {
         return value.length() <= max ? value : value.substring(0, max).stripTrailing();
     }
 
-    /** Microseconds, which is what a timestamptz keeps, so the value in memory is the value stored. */
-    private Instant now() {
+    /**
+     * Now, on this store's clock. Microseconds, which is what a timestamptz keeps, so the value
+     * in memory is the value stored. Public so the weekly reviews are stamped by the same clock
+     * that decides the account's day.
+     */
+    public Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 }
