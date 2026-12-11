@@ -55,7 +55,10 @@ public class AgentApproval {
     @Column(nullable = false, updatable = false, length = TITLE_MAX)
     private String title;
 
-    /** JSON whose shape follows {@link #kind}: see {@link ApprovalDetail}. */
+    /**
+     * JSON whose shape follows {@link #kind}: {@link ApprovalDTO} lists the fields of each. The
+     * comment on this column in V50 names an {@code ApprovalDetail} class, which never existed.
+     */
     @Column(nullable = false, updatable = false, columnDefinition = "text")
     @ToString.Exclude
     private String detail;
