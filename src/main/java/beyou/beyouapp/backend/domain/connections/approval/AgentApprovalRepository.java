@@ -86,6 +86,15 @@ public interface AgentApprovalRepository extends JpaRepository<AgentApproval, UU
             @Param("errorKey") String errorKey, @Param("failed") ApprovalStatus failed,
             @Param("pending") ApprovalStatus pending);
 
+    /** The same for one kind, so each closes with the error of the app it was meant for. */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update AgentApproval a set a.status = :failed, a.errorKey = :errorKey "
+            + "where a.userId = :userId and a.kind = :kind and a.status = :pending and a.decidedAt < :before")
+    int failStuckOfKind(@Param("userId") UUID userId, @Param("kind") ApprovalKind kind,
+            @Param("before") Instant before, @Param("errorKey") String errorKey,
+            @Param("failed") ApprovalStatus failed, @Param("pending") ApprovalStatus pending);
+
     @Transactional
     @Modifying(clearAutomatically = true)
     @Query("delete from AgentApproval a where a.userId = :userId and a.status <> :pending "

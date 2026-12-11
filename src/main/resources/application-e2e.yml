@@ -199,6 +199,11 @@ notebook:
 connections:
   google:
     fake: true
+  # The in-memory beFree, open to every account: the browser tests register ordinary accounts
+  # and nothing can make one an administrator. The admin gate is tested in the backend.
+  befree:
+    fake: true
+    admins-only: false
 
 agent:
   pass:

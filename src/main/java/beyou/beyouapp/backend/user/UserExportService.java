@@ -9,6 +9,7 @@ import beyou.beyouapp.backend.domain.checkday.CheckHistoryService;
 import beyou.beyouapp.backend.domain.checkday.EntityCheckDay;
 import beyou.beyouapp.backend.domain.checkday.EntityCheckDayRepository;
 import beyou.beyouapp.backend.domain.connections.ConnectedAccountRepository;
+import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
 import beyou.beyouapp.backend.domain.connections.approval.ApprovalService;
 import beyou.beyouapp.backend.domain.connections.pass.AgentHomeService;
 import beyou.beyouapp.backend.domain.common.CheckProgress;
@@ -124,6 +125,7 @@ public class UserExportService {
     private final QuickNoteRepository quickNoteRepository;
     private final SecondBrainStore secondBrainStore;
     private final ConnectedAccountRepository connectedAccountRepository;
+    private final BefreeConnectionService befreeConnectionService;
     private final ApprovalService approvalService;
     private final AgentHomeService agentHomeService;
     private final SecondBrainFactRepository secondBrainFactRepository;
@@ -345,9 +347,9 @@ public class UserExportService {
 
         // Outside apps: which account is connected and how far the assistant may go in it.
         // The grant itself is a credential and stays out (see notIncluded.credentials). No
-        // mail and no Google Calendar event is listed because Beyou stores none.
-        export.put("connectedApps", connectedAccountRepository.findByUserIdOrderByCreatedAtAsc(userId)
-                .stream().map(account -> {
+        // mail, no Google Calendar event and no ledger entry is listed because Beyou stores none.
+        List<Map<String, Object>> connectedApps = new ArrayList<>(
+                connectedAccountRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(account -> {
                     Map<String, Object> map = new LinkedHashMap<>();
                     map.put("provider", account.getProvider());
                     map.put("account", account.getAccountEmail());
@@ -357,6 +359,11 @@ public class UserExportService {
                     map.put("connectedAt", account.getCreatedAt());
                     return map;
                 }).toList());
+        Map<String, Object> befree = befreeConnectionService.exportForUser(userId);
+        if (befree != null) {
+            connectedApps.add(befree);
+        }
+        export.put("connectedApps", connectedApps);
 
         // What the assistant proposed to do outside Beyou, with the full text of each
         // proposal and the answer it got. A mail it drafted in the person's name is theirs.
@@ -391,8 +398,8 @@ public class UserExportService {
                 + "under dailyBriefings.");
         omitted.put("credentials", "Password hash, refresh tokens, any pending "
                 + "verification, reset or account-deletion codes, and the encrypted access "
-                + "Google gave Beyou for a connected account, with the short-lived ticket of a "
-                + "connection in progress. Nothing here is useful to you and all of it is "
+                + "Google or beFree gave Beyou for a connected account, with the short-lived "
+                + "ticket of a connection in progress. Nothing here is useful to you and all of it is "
                 + "dangerous in a file.");
         export.put("notIncluded", omitted);
 

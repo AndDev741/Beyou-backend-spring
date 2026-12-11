@@ -33,7 +33,7 @@ class OutsideContentGuardTest {
     @Test
     @DisplayName("every tool the guard names is a tool the assistant really has")
     void theListsNameRealTools() {
-        List<String> tools = AgentToolCountTest.toolNames();
+        List<String> tools = AgentToolCountTest.allToolNames();
 
         assertThat(tools).containsAll(OutsideContentGuard.ALLOWED_AFTER_OUTSIDE_CONTENT);
         assertThat(tools).containsAll(OutsideContentGuard.READS_OUTSIDE_CONTENT);

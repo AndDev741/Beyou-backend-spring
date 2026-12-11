@@ -1,17 +1,30 @@
 package beyou.beyouapp.backend.domain.connections.dto;
 
+import java.time.Instant;
 import java.util.List;
 
 import beyou.beyouapp.backend.domain.connections.ConnectionLevel;
 import beyou.beyouapp.backend.domain.connections.GoogleSource;
 
 /**
- * What the Connected apps block shows: whether the server can connect anything at all, and the
- * state of the one Google account.
+ * What the Connected apps block shows: whether the server can connect anything at all, the
+ * state of the one Google account, and beFree for the accounts that are shown it.
  *
  * @param available false when the server has no Google client. The clients hide the button
+ * @param befree    null for every account that is not shown beFree (everyone but an
+ *                  administrator, and everyone on a server with no beFree address). The
+ *                  clients draw nothing for null
  */
-public record ConnectionsDTO(boolean available, Google google) {
+public record ConnectionsDTO(boolean available, Google google, Befree befree) {
+
+    /** The Google side alone, as {@code GoogleConnectionService} builds it. */
+    public ConnectionsDTO(boolean available, Google google) {
+        this(available, google, null);
+    }
+
+    public ConnectionsDTO withBefree(Befree befree) {
+        return new ConnectionsDTO(available, google, befree);
+    }
 
     /**
      * @param account        the Google address, or null when nothing is connected
@@ -25,4 +38,16 @@ public record ConnectionsDTO(boolean available, Google google) {
      * @param granted the levels Google has given scopes for; one outside it needs a consent trip
      */
     public record Source(GoogleSource source, ConnectionLevel level, List<ConnectionLevel> granted) {}
+
+    /**
+     * beFree, the owner's finance ledger.
+     *
+     * @param needsReconnect beFree refused the stored grant; the person has to connect again
+     * @param level          what the person chose, never above what they allowed at beFree
+     * @param granted        the levels beFree's grant covers: READ, or READ and ACT. Empty
+     *                       while nothing is connected
+     * @param connectedAt    null while nothing is connected
+     */
+    public record Befree(boolean connected, boolean needsReconnect, ConnectionLevel level,
+            List<ConnectionLevel> granted, Instant connectedAt) {}
 }

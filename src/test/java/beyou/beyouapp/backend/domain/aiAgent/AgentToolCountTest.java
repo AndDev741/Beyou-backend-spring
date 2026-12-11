@@ -22,9 +22,11 @@ import org.springframework.ai.tool.annotation.Tool;
  * off by default. Adding a tool without correcting it leaves a number nobody trusts, and it
  * has been wrong before. This reads the number out of the source and counts the methods.
  *
- * <p>The tools live on two beans, both handed to {@code ToolCallbacks.from}: {@link Tools}
- * (everything inside Beyou) and {@link ConnectionTools} (Google Calendar, Gmail and the
- * approvals queue). The count is the two together.
+ * <p>The tools every account has live on two beans, both handed to {@code ToolCallbacks.from}:
+ * {@link Tools} (everything inside Beyou) and {@link ConnectionTools} (Google Calendar, Gmail and
+ * the approvals queue). The count is the two together. A third bean, {@link BefreeTools}, is
+ * added only on the turns of an account that connected beFree; the javadoc says three, and
+ * this holds it to that.
  */
 class AgentToolCountTest {
 
@@ -47,12 +49,30 @@ class AgentToolCountTest {
     /** A tool with the same name twice would be registered once, and the count would lie. */
     @Test
     void everyToolHasItsOwnName() {
-        assertThat(toolNames()).doesNotHaveDuplicates();
+        assertThat(allToolNames()).doesNotHaveDuplicates();
     }
 
-    /** The name of every tool the model is given, across the two beans. */
+    @Test
+    @DisplayName("beFree adds three tools, as the AiAgentService javadoc says")
+    void beFreeAddsThree() throws IOException {
+        assertThat(namesOn(BefreeTools.class))
+                .containsExactlyInAnyOrder("listBefreeTools", "callBefreeRead", "queueBefreeAction");
+        assertThat(Files.readString(SERVICE_SOURCE, StandardCharsets.UTF_8))
+                .contains("the three tools of {@link BefreeTools}");
+    }
+
+    /** The name of every tool every account's model is given, across the two beans. */
     static List<String> toolNames() {
-        return Stream.of(Tools.class, ConnectionTools.class)
+        return namesOn(Tools.class, ConnectionTools.class);
+    }
+
+    /** Those, and the ones an account with beFree connected gets on top. */
+    static List<String> allToolNames() {
+        return namesOn(Tools.class, ConnectionTools.class, BefreeTools.class);
+    }
+
+    private static List<String> namesOn(Class<?>... beans) {
+        return Stream.of(beans)
                 .flatMap(type -> Arrays.stream(type.getDeclaredMethods()))
                 .filter(method -> method.isAnnotationPresent(Tool.class))
                 .map(method -> method.getName())

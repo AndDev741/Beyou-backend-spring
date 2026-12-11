@@ -47,7 +47,8 @@ public final class UserOwnedRows {
             "study_cycles", "study_sessions", "calendar_tasks", "quick_notes",
             "second_brain_sources", "second_brain_facts", "second_brain_questions", "second_brain_insights",
             "second_brain_notes", "second_brain_weekly_reviews", "notebook_book_highlights",
-            "connected_accounts", "connection_tickets", "agent_approvals", "agent_proactive");
+            "connected_accounts", "connection_tickets", "agent_approvals", "agent_proactive",
+            "befree_connections");
 
     /** The Monday of the seeded weekly review. */
     public static final LocalDate WEEKLY_REVIEW_WEEK = LocalDate.of(2026, 11, 23);
@@ -296,6 +297,11 @@ public final class UserOwnedRows {
                 UUID.randomUUID(), userId, now, now);
         jdbc.update("INSERT INTO agent_proactive (user_id, enabled, unread, created_at, updated_at) "
                 + "VALUES (?, true, false, ?, ?) ON CONFLICT DO NOTHING", userId, now, now);
+        // beFree, connected: one row per person, with a grant that lets the assistant change the ledger.
+        jdbc.update("INSERT INTO befree_connections (user_id, client_id, level, write_granted, "
+                + "refresh_token_enc, needs_reconnect, connected_at, created_at, updated_at) "
+                + "VALUES (?, 'client_seeded', 'ACT', true, 'v1:not-a-real-token', false, ?, ?, ?) "
+                + "ON CONFLICT DO NOTHING", userId, now, now, now);
 
         return new Seeded(topicId, pageId, sectionNodeId, pageNodeId, cardId, itemGroupId, day);
     }

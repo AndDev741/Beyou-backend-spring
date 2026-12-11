@@ -109,7 +109,10 @@ public final class AgentToolDomains {
             // they add a proposal, and the clients turn this domain into "read the approval
             // queue and the assistant's home again".
             Map.entry("queueGoogleCalendarEvent", List.of("approvals")),
-            Map.entry("queueEmail", List.of("approvals")));
+            Map.entry("queueEmail", List.of("approvals")),
+            // beFree. listBefreeTools and callBefreeRead only read; a proposed change is one
+            // more card in the same queue.
+            Map.entry("queueBefreeAction", List.of("approvals")));
 
     private AgentToolDomains() {}
 
