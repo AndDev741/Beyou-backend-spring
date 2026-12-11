@@ -300,12 +300,15 @@ class GoogleConnectionIT extends ConnectionsITBase {
     @Test
     @DisplayName("the assistant's prompt says what is connected and how far it may go")
     void promptLine() {
-        assertThat(connections.describeForPrompt(user.getId())).contains("No outside app is connected");
+        // Connected apps is named by where it is on both clients. The assistant has no page to link.
+        assertThat(connections.describeForPrompt(user.getId()))
+                .contains("No outside app is connected", "/second-brain").doesNotContain("/assistant");
 
         connect(user, READ, ACT);
 
         assertThat(connections.describeForPrompt(user.getId()))
-                .contains("Google Calendar: read only", "Gmail: read and act");
+                .contains("Google Calendar: read only", "Gmail: read and act", "/second-brain")
+                .doesNotContain("/assistant");
         assertThat(List.of(connections.describeForPrompt(user.getId()))).noneMatch(line -> line.contains("{"));
     }
 }
