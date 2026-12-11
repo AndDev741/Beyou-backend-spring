@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import beyou.beyouapp.backend.domain.calendar.CalendarService;
@@ -61,6 +62,7 @@ public class ApprovalService {
     static final Duration MAIL_TTL = Duration.ofDays(7);
     /** How far back the "recent" list looks. */
     static final Duration RECENT = Duration.ofDays(7);
+    static final int RECENT_MAX = 20;
     /** Closed proposals older than this are deleted on a read. */
     static final Duration KEEP_CLOSED = Duration.ofDays(30);
     /** A claim this old without a close means the server stopped in the middle. */
@@ -253,8 +255,7 @@ public class ApprovalService {
                 .findByUserIdAndStatusOrderByCreatedAtAsc(userId, ApprovalStatus.PENDING)
                 .stream().map(this::toDto).toList();
         List<ApprovalDTO> recent = approvals
-                .findTop20ByUserIdAndStatusNotAndCreatedAtAfterOrderByCreatedAtDesc(
-                        userId, ApprovalStatus.PENDING, now.minus(RECENT))
+                .findClosedSince(userId, ApprovalStatus.PENDING, now.minus(RECENT), Pageable.ofSize(RECENT_MAX))
                 .stream().map(this::toDto).toList();
         return new ApprovalsDTO(pending, recent);
     }
@@ -284,6 +285,10 @@ public class ApprovalService {
             approvals.expire(user.getId(), now, ApprovalStatus.EXPIRED, ApprovalStatus.PENDING);
             throw new BusinessException(ErrorKey.APPROVAL_EXPIRED, "This proposal's moment has passed");
         }
+        if (approval.getStatus() == ApprovalStatus.EXPIRED) {
+            // An earlier read of the queue already stored it as expired. Nobody answered it.
+            throw new BusinessException(ErrorKey.APPROVAL_EXPIRED, "This proposal's moment has passed");
+        }
         if (approval.getStatus() != ApprovalStatus.PENDING
                 || approvals.claim(id, user.getId(), now, ApprovalStatus.PENDING) == 0) {
             throw new BusinessException(ErrorKey.APPROVAL_CLOSED, "This proposal was already answered");
@@ -307,10 +312,13 @@ public class ApprovalService {
         return toDto(approvals.findByIdAndUserId(id, user.getId()).orElseThrow());
     }
 
-    /** @throws BusinessException {@code APPROVAL_NOT_FOUND}, {@code APPROVAL_CLOSED} */
+    /** @throws BusinessException {@code APPROVAL_NOT_FOUND}, {@code APPROVAL_CLOSED}, {@code APPROVAL_EXPIRED} */
     public ApprovalDTO reject(UUID userId, UUID id) {
-        approvals.findByIdAndUserId(id, userId)
+        AgentApproval approval = approvals.findByIdAndUserId(id, userId)
                 .orElseThrow(() -> new BusinessException(ErrorKey.APPROVAL_NOT_FOUND, "No such proposal"));
+        if (approval.getStatus() == ApprovalStatus.EXPIRED) {
+            throw new BusinessException(ErrorKey.APPROVAL_EXPIRED, "This proposal's moment has passed");
+        }
         if (approvals.reject(id, userId, clock.instant(), ApprovalStatus.REJECTED, ApprovalStatus.PENDING) == 0) {
             throw new BusinessException(ErrorKey.APPROVAL_CLOSED, "This proposal was already answered");
         }

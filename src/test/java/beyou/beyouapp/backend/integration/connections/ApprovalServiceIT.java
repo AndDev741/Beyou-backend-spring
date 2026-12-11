@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -319,6 +320,39 @@ class ApprovalServiceIT extends ConnectionsITBase {
         assertThat(all.pending()).isEmpty();
         assertThat(all.recent()).extracting(ApprovalDTO::status).containsExactly(ApprovalStatus.EXPIRED);
         assertThat(approvals.pendingCount(user.getId())).isZero();
+
+        // The read above stored it as expired. An answer that arrives after that still hears
+        // "too late", not "already answered", which nobody did.
+        assertKey(() -> approvals.approve(user, queued.id()), ErrorKey.APPROVAL_EXPIRED);
+        assertKey(() -> approvals.reject(user.getId(), queued.id()), ErrorKey.APPROVAL_EXPIRED);
+    }
+
+    @Test
+    @DisplayName("recent and the 30-day clean-up count from when a proposal ended, not from when it was made")
+    void anOldProposalAnsweredToday() {
+        connect(user, ACT, OFF);
+        String title = "Made long ago " + tag;
+        ApprovalDTO queued = anEvent(user, title);
+        // Proposed forty days back for an event still ahead, which a calendar allows.
+        jdbc.update("UPDATE agent_approvals SET created_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minus(Duration.ofDays(40))), queued.id());
+
+        assertThat(approvals.approve(user, queued.id()).status()).isEqualTo(ApprovalStatus.DONE);
+
+        // Answered a moment ago: it is recent, and the clean-up leaves it alone.
+        assertThat(approvals.list(user.getId()).recent()).extracting(ApprovalDTO::id).containsExactly(queued.id());
+
+        // Eight days after the answer it has left the recent list and is still kept.
+        jdbc.update("UPDATE agent_approvals SET decided_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minus(Duration.ofDays(8))), queued.id());
+        assertThat(approvals.list(user.getId()).recent()).isEmpty();
+        assertThat(count("agent_approvals", user)).isEqualTo(1);
+
+        // Thirty-one days after the answer the next read deletes it.
+        jdbc.update("UPDATE agent_approvals SET decided_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minus(Duration.ofDays(31))), queued.id());
+        approvals.list(user.getId());
+        assertThat(count("agent_approvals", user)).isZero();
     }
 
     @Test

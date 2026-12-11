@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -17,8 +18,16 @@ public interface AgentApprovalRepository extends JpaRepository<AgentApproval, UU
 
     List<AgentApproval> findByUserIdAndStatusOrderByCreatedAtAsc(UUID userId, ApprovalStatus status);
 
-    List<AgentApproval> findTop20ByUserIdAndStatusNotAndCreatedAtAfterOrderByCreatedAtDesc(
-            UUID userId, ApprovalStatus status, Instant after);
+    /**
+     * Closed proposals, newest ending first. A proposal ends when it is answered; one nobody
+     * answered ends at its expiry, which is the only moment an expired row has. Counting from
+     * the day it was made would hide an event proposed weeks ahead the moment it is approved.
+     */
+    @Query("select a from AgentApproval a where a.userId = :userId and a.status <> :pending "
+            + "and coalesce(a.decidedAt, a.expiresAt) > :since "
+            + "order by coalesce(a.decidedAt, a.expiresAt) desc")
+    List<AgentApproval> findClosedSince(@Param("userId") UUID userId, @Param("pending") ApprovalStatus pending,
+            @Param("since") Instant since, Pageable page);
 
     long countByUserIdAndStatus(UUID userId, ApprovalStatus status);
 
@@ -79,7 +88,8 @@ public interface AgentApprovalRepository extends JpaRepository<AgentApproval, UU
 
     @Transactional
     @Modifying(clearAutomatically = true)
-    @Query("delete from AgentApproval a where a.userId = :userId and a.status <> :pending and a.createdAt < :before")
+    @Query("delete from AgentApproval a where a.userId = :userId and a.status <> :pending "
+            + "and coalesce(a.decidedAt, a.expiresAt) < :before")
     int deleteClosedBefore(@Param("userId") UUID userId, @Param("before") Instant before,
             @Param("pending") ApprovalStatus pending);
 }
