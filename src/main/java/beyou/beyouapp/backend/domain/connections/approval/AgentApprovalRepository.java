@@ -1,0 +1,85 @@
+package beyou.beyouapp.backend.domain.connections.approval;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+
+public interface AgentApprovalRepository extends JpaRepository<AgentApproval, UUID> {
+
+    Optional<AgentApproval> findByIdAndUserId(UUID id, UUID userId);
+
+    List<AgentApproval> findByUserIdAndStatusOrderByCreatedAtAsc(UUID userId, ApprovalStatus status);
+
+    List<AgentApproval> findTop20ByUserIdAndStatusNotAndCreatedAtAfterOrderByCreatedAtDesc(
+            UUID userId, ApprovalStatus status, Instant after);
+
+    long countByUserIdAndStatus(UUID userId, ApprovalStatus status);
+
+    /** For the data export. */
+    List<AgentApproval> findByUserIdOrderByCreatedAtAsc(UUID userId);
+
+    /**
+     * Takes a pending proposal for execution. One row means this request is the one that runs
+     * the action; zero means somebody else already answered.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update AgentApproval a set a.decidedAt = :now, a.errorKey = null "
+            + "where a.id = :id and a.userId = :userId and a.status = :pending and a.decidedAt is null")
+    int claim(@Param("id") UUID id, @Param("userId") UUID userId, @Param("now") Instant now,
+            @Param("pending") ApprovalStatus pending);
+
+    /** Gives a claimed proposal back when nothing was done, with the reason it could not run. */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update AgentApproval a set a.decidedAt = null, a.errorKey = :errorKey "
+            + "where a.id = :id and a.status = :pending")
+    int release(@Param("id") UUID id, @Param("errorKey") String errorKey, @Param("pending") ApprovalStatus pending);
+
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update AgentApproval a set a.status = :status, a.link = :link, a.errorKey = :errorKey "
+            + "where a.id = :id and a.status = :pending")
+    int finish(@Param("id") UUID id, @Param("status") ApprovalStatus status, @Param("link") String link,
+            @Param("errorKey") String errorKey, @Param("pending") ApprovalStatus pending);
+
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update AgentApproval a set a.status = :rejected, a.decidedAt = :now "
+            + "where a.id = :id and a.userId = :userId and a.status = :pending and a.decidedAt is null")
+    int reject(@Param("id") UUID id, @Param("userId") UUID userId, @Param("now") Instant now,
+            @Param("rejected") ApprovalStatus rejected, @Param("pending") ApprovalStatus pending);
+
+    /** Proposals nobody answered in time. */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update AgentApproval a set a.status = :expired "
+            + "where a.userId = :userId and a.status = :pending and a.decidedAt is null and a.expiresAt < :now")
+    int expire(@Param("userId") UUID userId, @Param("now") Instant now,
+            @Param("expired") ApprovalStatus expired, @Param("pending") ApprovalStatus pending);
+
+    /**
+     * Proposals claimed long ago and never finished: the server stopped between the claim and
+     * the answer. Whether the action ran is unknown, so they close as failed and are not retried.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update AgentApproval a set a.status = :failed, a.errorKey = :errorKey "
+            + "where a.userId = :userId and a.status = :pending and a.decidedAt < :before")
+    int failStuck(@Param("userId") UUID userId, @Param("before") Instant before,
+            @Param("errorKey") String errorKey, @Param("failed") ApprovalStatus failed,
+            @Param("pending") ApprovalStatus pending);
+
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("delete from AgentApproval a where a.userId = :userId and a.status <> :pending and a.createdAt < :before")
+    int deleteClosedBefore(@Param("userId") UUID userId, @Param("before") Instant before,
+            @Param("pending") ApprovalStatus pending);
+}

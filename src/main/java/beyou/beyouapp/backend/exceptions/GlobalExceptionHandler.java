@@ -74,7 +74,8 @@ public class GlobalExceptionHandler {
             // The book reader (V48) is new, so its not-found keys start here. A source id that is
             // someone else's still answers NOTEBOOK_SOURCE_NOT_FOUND with the notebook's 400.
             ErrorKey.NOTEBOOK_HIGHLIGHT_NOT_FOUND,
-            ErrorKey.NOTEBOOK_BOOK_FILE_MISSING);
+            ErrorKey.NOTEBOOK_BOOK_FILE_MISSING,
+            ErrorKey.APPROVAL_NOT_FOUND);
 
     /**
      * Business errors whose answer is 409: the request was well formed and the caller's data
@@ -92,7 +93,14 @@ public class GlobalExceptionHandler {
             ErrorKey.SECOND_BRAIN_QUESTION_CLOSED,
             ErrorKey.SECOND_BRAIN_REVIEW_CLOSED,
             ErrorKey.NOTEBOOK_BOOK_QUOTA_REACHED,
-            ErrorKey.NOTEBOOK_HIGHLIGHT_LIMIT_REACHED);
+            ErrorKey.NOTEBOOK_HIGHLIGHT_LIMIT_REACHED,
+            // Outside apps and the approval queue (V50). CONSENT_NEEDED is a conflict between
+            // the level asked for and what Google granted; the client resolves it with a trip
+            // to the consent screen.
+            ErrorKey.CONNECTION_CONSENT_NEEDED,
+            ErrorKey.APPROVAL_CLOSED,
+            ErrorKey.APPROVAL_EXPIRED,
+            ErrorKey.APPROVAL_LIMIT_REACHED);
 
     /**
      * Business errors whose answer is 403. Only the signed book link: its route has no session,

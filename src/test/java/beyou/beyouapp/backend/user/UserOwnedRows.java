@@ -46,7 +46,8 @@ public final class UserOwnedRows {
             "notebook_study_outputs", "notebook_chat_messages", "notebook_roadmap_drafts",
             "study_cycles", "study_sessions", "calendar_tasks", "quick_notes",
             "second_brain_sources", "second_brain_facts", "second_brain_questions", "second_brain_insights",
-            "second_brain_notes", "second_brain_weekly_reviews", "notebook_book_highlights");
+            "second_brain_notes", "second_brain_weekly_reviews", "notebook_book_highlights",
+            "connected_accounts", "connection_tickets", "agent_approvals", "agent_proactive");
 
     /** The Monday of the seeded weekly review. */
     public static final LocalDate WEEKLY_REVIEW_WEEK = LocalDate.of(2026, 11, 23);
@@ -276,6 +277,25 @@ public final class UserOwnedRows {
                 + "ON CONFLICT DO NOTHING", UUID.randomUUID(), userId, WEEKLY_REVIEW_WEEK, WEEKLY_REVIEW_FACTS,
                 now, now);
         jdbc.update("UPDATE notification_preferences SET second_brain_email = true WHERE user_id = ?", userId);
+
+        // Outside apps (V50): a connected Google account, a connection left half way, something
+        // the assistant proposed and is waiting on, and its own check switched on. The account
+        // and the switch are one row per person, so a later copy leaves them as they are.
+        jdbc.update("INSERT INTO connected_accounts (id, user_id, provider, account_email, refresh_token_enc, "
+                + "granted_scopes, calendar_level, gmail_level, needs_reconnect, created_at, updated_at) "
+                + "VALUES (?, ?, 'GOOGLE', 'person@example.com', 'v1:not-a-real-token', "
+                + "'https://www.googleapis.com/auth/calendar.events', 'ACT', 'OFF', false, ?, ?) "
+                + "ON CONFLICT DO NOTHING", UUID.randomUUID(), userId, now, now);
+        jdbc.update("INSERT INTO connection_tickets (id, user_id, ticket_hash, client, calendar_level, "
+                + "gmail_level, expires_at, created_at) VALUES (?, ?, ?, 'WEB', 'READ', 'OFF', ?, ?)",
+                UUID.randomUUID(), userId, UUID.randomUUID().toString(), now, now);
+        jdbc.update("INSERT INTO agent_approvals (id, user_id, kind, status, title, detail, reason, origin, "
+                + "created_at, expires_at) VALUES (?, ?, 'GOOGLE_CALENDAR_EVENT', 'PENDING', 'Dentist', "
+                + "'{\"title\":\"Dentist\",\"date\":\"2026-12-14\",\"start\":\"18:00\",\"end\":\"19:00\"}', "
+                + "'You said the check-up is on Monday', 'CHAT', ?, ?)",
+                UUID.randomUUID(), userId, now, now);
+        jdbc.update("INSERT INTO agent_proactive (user_id, enabled, unread, created_at, updated_at) "
+                + "VALUES (?, true, false, ?, ?) ON CONFLICT DO NOTHING", userId, now, now);
 
         return new Seeded(topicId, pageId, sectionNodeId, pageNodeId, cardId, itemGroupId, day);
     }

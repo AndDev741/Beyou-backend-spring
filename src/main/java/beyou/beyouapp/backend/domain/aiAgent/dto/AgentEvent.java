@@ -24,7 +24,7 @@ public record AgentEvent(
 
     /**
      * {@code display} is what the tool showed the user (ToolDisplay.fields): {@code diagram},
-     * {@code pageId}, {@code pageTitle}, each present only when the tool set it.
+     * {@code pageId}, {@code pageTitle}, {@code approvalId}, each present only when the tool set it.
      */
     public static AgentEvent toolFinished(String name, String error, List<String> domains,
             Map<String, Object> display) {

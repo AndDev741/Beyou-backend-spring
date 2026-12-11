@@ -156,3 +156,13 @@ ai:
     base-url: ""
     api-key: ""
     model: ""
+
+# Google is an in-memory stand-in in tests (FakeGoogleApi); nothing may reach Google from a
+# test run. The scheduled pass is driven by the tests that cover it.
+connections:
+  google:
+    fake: true
+
+agent:
+  pass:
+    enabled: false

@@ -33,7 +33,8 @@ class AgentTurnBuilder {
                             (List<String>) event.data().get("domains"),
                             (DiagramSpec) event.data().get("diagram"),
                             (UUID) event.data().get("pageId"),
-                            (String) event.data().get("pageTitle")));
+                            (String) event.data().get("pageTitle"),
+                            (UUID) event.data().get("approvalId")));
                 }
             }
             default -> { /* done/error are not part of the transcript */ }

@@ -263,6 +263,34 @@ calendar:
     # engagement nudges.
     daily-cap: ${CALENDAR_REMINDER_DAILY_CAP:150}
 
+# Outside apps the assistant can read: Google Calendar and Gmail, through one Google sign-in
+# (GoogleConnectionService). It uses the same Google OAuth client as "Sign in with Google"
+# and the same registered return address (frontend.url), so there is nothing new to register
+# at Google. The Google Calendar API and the Gmail API do have to be ENABLED in that Google
+# Cloud project; while one is off, the assistant says so in plain words and nothing breaks.
+connections:
+  google:
+    # A kill switch. Off: the clients hide "Connect Google" and every Google tool answers
+    # that nothing is connected. What people already connected stays stored.
+    enabled: ${CONNECTIONS_GOOGLE_ENABLED:true}
+    # true swaps Google for an in-memory stand-in (FakeGoogleApi). Set in the e2e and test
+    # profiles only. The server refuses to start with it under the prod profile.
+    fake: ${CONNECTIONS_GOOGLE_FAKE:false}
+  # 32 random bytes in base64, the key the refresh tokens of connected accounts are encrypted
+  # with (TokenCipher). Unset: the key is derived from TOKEN_SECRET, which works and means
+  # rotating TOKEN_SECRET makes everybody connect Google again. Generate one with
+  # `openssl rand -base64 32`. Setting or changing it later has the same effect, once.
+  token-key: ${CONNECTIONS_TOKEN_KEY:}
+
+# The assistant's own pass: once a day, for an account that switched it on, it reads new mail
+# and the next three days of Google Calendar and writes a note only when something deserves it.
+agent:
+  pass:
+    # A kill switch for the scheduled run. "Run now" on the page works either way.
+    enabled: ${AGENT_PASS_ENABLED:true}
+    # The person's local hour. An hour before the Second Brain coach pass.
+    local-hour: ${AGENT_PASS_LOCAL_HOUR:7}
+
 rate-limit:
   enabled: true
 

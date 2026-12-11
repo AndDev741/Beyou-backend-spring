@@ -44,6 +44,7 @@ import beyou.beyouapp.backend.domain.aiAgent.chat.dto.AgentSegment;
 import beyou.beyouapp.backend.domain.aiAgent.llm.LlmErrors;
 import beyou.beyouapp.backend.domain.aiAgent.dto.AgentEvent;
 import beyou.beyouapp.backend.domain.common.UserDateResolver;
+import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
 import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserLanguage;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -87,6 +88,7 @@ public class AiAgentService {
     private final SecondBrainStore secondBrainStore;
     private final SecondBrainNotes secondBrainNotes;
     private final SecondBrainService secondBrainService;
+    private final GoogleConnectionService connections;
     private final Object[] toolCallbacks;
     private final Resource systemTemplate;
 
@@ -113,6 +115,8 @@ public class AiAgentService {
             SecondBrainNotes secondBrainNotes,
             SecondBrainService secondBrainService,
             Tools tools,
+            ConnectionTools connectionTools,
+            GoogleConnectionService connections,
             MeterRegistry meterRegistry,
             @Value("classpath:/prompts/aiAgent.st") Resource systemTemplate,
             @Value("${ai.agent.tool-choice:}") String toolChoice) {
@@ -121,7 +125,8 @@ public class AiAgentService {
         this.secondBrainStore = secondBrainStore;
         this.secondBrainNotes = secondBrainNotes;
         this.secondBrainService = secondBrainService;
-        this.toolCallbacks = Arrays.stream(ToolCallbacks.from(tools))
+        this.connections = connections;
+        this.toolCallbacks = Arrays.stream(ToolCallbacks.from(tools, connectionTools))
                 .map(callback -> (Object) new MeteredToolCallback(callback, meterRegistry))
                 .toArray();
         this.systemTemplate = systemTemplate;
@@ -135,9 +140,9 @@ public class AiAgentService {
      * without ever attempting the write. {@code required} removes that move.
      *
      * <p>Off by default because {@code required} forces a tool call on *every* message,
-     * including "thanks", and the model picks which tool. With 87 registered tools (every
-     * {@code @Tool} method of {@link Tools}; {@code AgentToolCountTest} fails when this number
-     * goes stale) the likely pick for an ambiguous message is a read, but it is the model's
+     * including "thanks", and the model picks which tool. With 93 registered tools (every
+     * {@code @Tool} method of {@link Tools} and {@link ConnectionTools}; {@code AgentToolCountTest}
+     * fails when this number goes stale) the likely pick for an ambiguous message is a read, but it is the model's
      * choice, not ours. Enable it deliberately and watch what the agent reaches for.
      *
      * <p>Set on this client only. The other AI features share the same model and send no
@@ -200,6 +205,9 @@ public class AiAgentService {
         UUID focusItem = parseFocusItem(selectedItemGroupId);
         Map<String, Object> toolContext = toolContext(userId, chatId, currentPage, focusItem);
         toolContext.put(MeteredToolCallback.EVENTS_KEY, send);
+        // One per turn: once this turn reads mail or Google Calendar, the tools that edit or
+        // delete are held back until the person's next message.
+        toolContext.put(OutsideContentGuard.KEY, new OutsideContentGuard());
         Flux<String> tokens = buildPrompt(chat, userInput, currentPage, focusItem, toolContext)
                 .stream()
                 .content();
@@ -348,6 +356,9 @@ public class AiAgentService {
                 // Names only. A thing's notes reach the chat when the model reads them with
                 // readItemNotes, so only the conversations that need them pay for them.
                 .param("memorySubjects", orNone(secondBrainNotes.subjectsForChat(user.getId())))
+                // What is connected outside Beyou and how far the person lets it go. Read on
+                // every turn: they change it on the page and expect the next message to know.
+                .param("connectedApps", connections.describeForPrompt(user.getId()))
                 .param("currentPage", orNone(currentPage))
                 .param("focusItem", orNone(selectedItemGroupId == null ? null : selectedItemGroupId.toString()))
                 .param("today", promptNow(user)))

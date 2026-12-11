@@ -51,6 +51,17 @@ public class AgentMessageService {
                 chatId, ASSISTANT, toJson(assistantSegments), seq + 1));
     }
 
+    /**
+     * One assistant message nobody typed a question for: the assistant's own pass writing its
+     * note into a conversation. Same lock and same numbering as {@link #recordTurn}.
+     */
+    @Transactional
+    public void recordAssistantNote(UUID chatId, List<AgentSegment> assistantSegments) {
+        agentMessageRepository.lockChatForTranscript(chatId.toString());
+        long seq = agentMessageRepository.countByChatId(chatId);
+        agentMessageRepository.save(new AgentMessage(chatId, ASSISTANT, toJson(assistantSegments), seq));
+    }
+
     @Transactional(readOnly = true)
     public List<AgentMessageDTO> getMessages(UUID chatId) {
         List<AgentMessage> stored = agentMessageRepository.findByChatIdOrderBySequenceIdAsc(chatId);
