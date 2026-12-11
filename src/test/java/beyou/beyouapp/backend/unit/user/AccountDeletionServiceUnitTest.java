@@ -52,6 +52,7 @@ class AccountDeletionServiceUnitTest {
     @Mock EmailService emailService;
     @Mock UserService userService;
     @Mock beyou.beyouapp.backend.user.apple.AppleTokenRevocation appleTokenRevocation;
+    @Mock beyou.beyouapp.backend.domain.connections.GoogleConnectionService googleConnections;
 
     /** The real encoder: what is stored must not be the code itself. */
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
@@ -145,6 +146,23 @@ class AccountDeletionServiceUnitTest {
 
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(appleTokenRevocation, userService);
         order.verify(appleTokenRevocation).revokeAfterCommit(user);
+        order.verify(userService).deleteUser(user);
+    }
+
+    /**
+     * The same reason for the Google account connected to the assistant: its encrypted grant
+     * is a row the delete cascades away, so it is read first and revoked after the commit.
+     */
+    @Test
+    void theGoogleConnectionIsQueuedForRevocationBeforeTheAccountIsDeleted() {
+        AccountDeletionCode code = storedCode("123456", Instant.now().plusSeconds(900), 0, null);
+        when(codeRepository.findTopByUserIdOrderByCreatedAtDesc(user.getId())).thenReturn(Optional.of(code));
+        when(userService.deleteUser(user)).thenReturn(ResponseEntity.ok(Map.of("success", "User deleted successfully")));
+
+        service.confirm(user, "123456");
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(googleConnections, userService);
+        order.verify(googleConnections).revokeAfterCommit(user);
         order.verify(userService).deleteUser(user);
     }
 

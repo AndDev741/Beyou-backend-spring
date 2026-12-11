@@ -103,7 +103,13 @@ public final class AgentToolDomains {
             Map.entry("archiveStudyCycle", List.of("studyCycles")),
             Map.entry("deleteStudyCycle", List.of("studyCycles")),
             Map.entry("logStudySession", List.of("studyCycles")),
-            Map.entry("deleteStudySession", List.of("studyCycles")));
+            Map.entry("deleteStudySession", List.of("studyCycles")),
+            // Outside apps. getGoogleCalendar, searchGmail, readGmailMessage and
+            // getPendingApprovals only read. The two queue tools write nothing outside Beyou:
+            // they add a proposal, and the clients turn this domain into "read the approval
+            // queue and the assistant's home again".
+            Map.entry("queueGoogleCalendarEvent", List.of("approvals")),
+            Map.entry("queueEmail", List.of("approvals")));
 
     private AgentToolDomains() {}
 

@@ -192,3 +192,14 @@ notebook:
   discovery:
     tavily-api-key: ""
     gemini-api-key: ""
+
+# Google is an in-memory stand-in here (FakeGoogleApi): "Connect Google" skips the consent
+# screen and comes straight back, and the calendar and mailbox are fixtures. The scheduled
+# pass is off so no test depends on the hour it runs at.
+connections:
+  google:
+    fake: true
+
+agent:
+  pass:
+    enabled: false

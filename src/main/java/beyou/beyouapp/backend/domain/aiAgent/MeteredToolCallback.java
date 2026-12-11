@@ -58,6 +58,16 @@ public class MeteredToolCallback implements ToolCallback {
         ToolDisplay display = new ToolDisplay();
         ToolContext context = withDisplay(toolContext, display);
 
+        // A turn that already read mail or Google Calendar keeps its hands off everything but a
+        // short allow-list until the person speaks again. See OutsideContentGuard.
+        OutsideContentGuard guard = OutsideContentGuard.of(toolContext);
+        if (guard != null && guard.refuses(name)) {
+            log.warn("Tool {} held back: this turn already read outside content", name);
+            emit(events, AgentEvent.toolStarted(name));
+            emit(events, AgentEvent.toolFinished(name, OutsideContentGuard.REFUSED_ERROR, java.util.List.of()));
+            return OutsideContentGuard.REFUSAL;
+        }
+
         try{
             emit(events, AgentEvent.toolStarted(name));
             String timedResult = timed(() -> delegate.call(toolInput, context));

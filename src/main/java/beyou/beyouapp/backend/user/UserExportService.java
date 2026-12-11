@@ -8,6 +8,9 @@ import beyou.beyouapp.backend.domain.category.CategoryRepository;
 import beyou.beyouapp.backend.domain.checkday.CheckHistoryService;
 import beyou.beyouapp.backend.domain.checkday.EntityCheckDay;
 import beyou.beyouapp.backend.domain.checkday.EntityCheckDayRepository;
+import beyou.beyouapp.backend.domain.connections.ConnectedAccountRepository;
+import beyou.beyouapp.backend.domain.connections.approval.ApprovalService;
+import beyou.beyouapp.backend.domain.connections.pass.AgentHomeService;
 import beyou.beyouapp.backend.domain.common.CheckProgress;
 import beyou.beyouapp.backend.domain.common.UserDateResolver;
 import beyou.beyouapp.backend.domain.common.XpProgress;
@@ -120,6 +123,9 @@ public class UserExportService {
     private final CalendarTaskRepository calendarTaskRepository;
     private final QuickNoteRepository quickNoteRepository;
     private final SecondBrainStore secondBrainStore;
+    private final ConnectedAccountRepository connectedAccountRepository;
+    private final ApprovalService approvalService;
+    private final AgentHomeService agentHomeService;
     private final SecondBrainFactRepository secondBrainFactRepository;
     private final SecondBrainQuestionRepository secondBrainQuestionRepository;
     private final SecondBrainInsightRepository secondBrainInsightRepository;
@@ -337,6 +343,29 @@ public class UserExportService {
                     return map;
                 }).toList());
 
+        // Outside apps: which account is connected and how far the assistant may go in it.
+        // The grant itself is a credential and stays out (see notIncluded.credentials). No
+        // mail and no Google Calendar event is listed because Beyou stores none.
+        export.put("connectedApps", connectedAccountRepository.findByUserIdOrderByCreatedAtAsc(userId)
+                .stream().map(account -> {
+                    Map<String, Object> map = new LinkedHashMap<>();
+                    map.put("provider", account.getProvider());
+                    map.put("account", account.getAccountEmail());
+                    map.put("googleCalendar", account.getCalendarLevel());
+                    map.put("gmail", account.getGmailLevel());
+                    map.put("needsReconnect", account.isNeedsReconnect());
+                    map.put("connectedAt", account.getCreatedAt());
+                    return map;
+                }).toList());
+
+        // What the assistant proposed to do outside Beyou, with the full text of each
+        // proposal and the answer it got. A mail it drafted in the person's name is theirs.
+        export.put("assistantProposals", approvalService.exportForUser(userId));
+
+        // The assistant's own check of new mail and the calendar: whether it is on and when
+        // it last ran. What it wrote is in agentChats, in the conversation it writes into.
+        export.put("assistantOwnCheck", agentHomeService.exportForUser(userId));
+
         // Say out loud what a reader will not find here, so the file can be trusted
         // as a whole rather than spot-checked. Deletion takes these too.
         Map<String, Object> omitted = new LinkedHashMap<>();
@@ -360,9 +389,11 @@ public class UserExportService {
                 + "stored: each open recomputes them from your habits, goals and check-ins, "
                 + "which are all in this file. The generated lines that sat beside them are "
                 + "under dailyBriefings.");
-        omitted.put("credentials", "Password hash, refresh tokens, and any pending "
-                + "verification, reset or account-deletion codes. Nothing here is useful to "
-                + "you and all of it is dangerous in a file.");
+        omitted.put("credentials", "Password hash, refresh tokens, any pending "
+                + "verification, reset or account-deletion codes, and the encrypted access "
+                + "Google gave Beyou for a connected account, with the short-lived ticket of a "
+                + "connection in progress. Nothing here is useful to you and all of it is "
+                + "dangerous in a file.");
         export.put("notIncluded", omitted);
 
         return export;

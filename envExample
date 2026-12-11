@@ -177,6 +177,33 @@ SECOND_BRAIN_COACH_ENABLED=true
 SECOND_BRAIN_COACH_LOCAL_HOUR=8
 SECOND_BRAIN_COACH_HEARTBEAT_URL=
 
+# --- Outside apps: Google Calendar and Gmail for the assistant ---
+# The assistant can read a person's Google Calendar and Gmail once they connect their Google
+# account on the Assistant page. It uses GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET above and the
+# same return address as "Sign in with Google" (FRONTEND_URL), so nothing new is registered at
+# Google. What you do have to do once, in the Google Cloud project of that client id:
+#   1. APIs & Services > Library: enable "Google Calendar API" and "Gmail API".
+#   2. OAuth consent screen > Data access: add the scopes calendar.events,
+#      calendar.events.readonly, gmail.readonly and gmail.send.
+# Until Google has reviewed the app, people see an "unverified app" screen and at most 100
+# accounts can connect. While an API is still off the assistant says so in plain words.
+# Set false to hide the whole feature; what people connected stays stored.
+CONNECTIONS_GOOGLE_ENABLED=true
+# 32 random bytes in base64 (`openssl rand -base64 32`): the key the Google refresh tokens are
+# encrypted with at rest. Blank: the key is derived from TOKEN_SECRET, so rotating TOKEN_SECRET
+# makes everybody connect Google again. Setting or changing this later has the same effect.
+CONNECTIONS_TOKEN_KEY=
+# Never set outside tests: swaps Google for an in-memory stand-in. Prod refuses to start with it.
+# CONNECTIONS_GOOGLE_FAKE=false
+
+# The assistant's own check. For an account that switched it on, once a day at the local hour
+# below, it reads new mail and the next three days of Google Calendar next to the Beyou routine
+# and writes a note in the "Assistant updates" conversation only when something deserves it.
+# Anything it wants to do waits for the person's approval. ON by default; false is an incident
+# switch for the scheduled run ("Run now" on the page keeps working). Hour is 0 to 23.
+AGENT_PASS_ENABLED=true
+AGENT_PASS_LOCAL_HOUR=7
+
 # Spring Profile (dev or prod)
 SPRING_PROFILES_ACTIVE=dev
 

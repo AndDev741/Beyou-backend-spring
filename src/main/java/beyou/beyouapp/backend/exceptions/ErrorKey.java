@@ -224,4 +224,27 @@ public enum ErrorKey {
     STUDY_SESSION_NOT_FOUND,
     // A manual session dated in the future or more than 30 days back, on the owner's calendar.
     STUDY_SESSION_DATE,
+    // Outside apps (V50). The server has no Google client, or the switch is off.
+    CONNECTION_UNAVAILABLE,
+    // The return from Google carries a state this account did not start, or one that expired.
+    CONNECTION_TICKET_INVALID,
+    // Google refused the code, or granted nothing Beyou asked for.
+    CONNECTION_OAUTH_FAILED,
+    // The level asked for needs scopes Google has not granted: the client starts a consent trip.
+    CONNECTION_CONSENT_NEEDED,
+    // No Google account is connected, or Google no longer honours the stored grant.
+    CONNECTION_NOT_CONNECTED,
+    // The Calendar or Gmail API is switched off in Beyou's Google Cloud project.
+    GOOGLE_API_DISABLED,
+    GOOGLE_REQUEST_FAILED,
+    // A message or event id Google does not know.
+    GOOGLE_ITEM_NOT_FOUND,
+    // The approval queue. Also the answer for another user's approval.
+    APPROVAL_NOT_FOUND,
+    // Already approved, rejected or failed.
+    APPROVAL_CLOSED,
+    // Its moment passed: the event's start, or a week for a mail.
+    APPROVAL_EXPIRED,
+    // Twenty proposals are already waiting for an answer.
+    APPROVAL_LIMIT_REACHED,
 }

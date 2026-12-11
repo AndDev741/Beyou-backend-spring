@@ -230,6 +230,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
             }
             bucketKey = "second-brain:" + userId;
             bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createAgentChatBucket());
+        } else if ("POST".equals(method) && path.equals("/agent/proactive/run")) {
+            // The assistant's own pass asked for by hand: one model call and a handful of calls
+            // to Google. The agent's quota shape under a key of its own, like the two above.
+            String userId = getUserIdFromRequest(request);
+            if (userId == null) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+            bucketKey = "agent-pass:" + userId;
+            bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createAgentChatBucket());
         } else if ("POST".equals(method) && path.startsWith("/user/deletion/")) {
             // Ahead of the generic write branch: a deletion code is six digits, and the
             // write bucket's 30/min is sized for habit check-ins, not for how fast

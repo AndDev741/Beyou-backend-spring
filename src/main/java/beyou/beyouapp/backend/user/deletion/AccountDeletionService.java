@@ -21,6 +21,7 @@ import beyou.beyouapp.backend.exceptions.ErrorKey;
 import beyou.beyouapp.backend.notification.EmailService;
 import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserService;
+import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
 import beyou.beyouapp.backend.user.apple.AppleTokenRevocation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,6 +54,7 @@ public class AccountDeletionService {
     private final EmailService emailService;
     private final UserService userService;
     private final AppleTokenRevocation appleTokenRevocation;
+    private final GoogleConnectionService googleConnections;
 
     @Value("${account-deletion.code-ttl-minutes:15}")
     private long codeTtlMinutes;
@@ -155,6 +157,9 @@ public class AccountDeletionService {
         // Reads the Apple refresh token now, before the cascade takes its row, and calls
         // Apple only once this transaction commits. App Store guideline 5.1.1(v).
         appleTokenRevocation.revokeAfterCommit(user);
+        // The same for a connected Google account: the grant that let the assistant read mail
+        // and the calendar ends at Google when the account does.
+        googleConnections.revokeAfterCommit(user);
         return userService.deleteUser(user);
     }
 
