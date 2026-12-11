@@ -115,6 +115,23 @@ public class AgentSystemPromptTest {
     }
 
     /**
+     * The assistant has no page. For a few hours on 2026-12-11 the web had one at
+     * {@code /assistant} and the prompt listed it first; the phone never had that screen, so the
+     * link the model was taught to give went nowhere there. The page list must not offer it, and
+     * the prompt says where the queue and Connected apps are instead.
+     */
+    @Test
+    void theAssistantIsNotAPageTheModelCanLink() throws IOException {
+        String rendered = StTemplateRenderer.builder().build().apply(template(), params());
+
+        String pages = rendered.lines().filter(line -> line.startsWith("- The app pages are:")).findFirst().orElseThrow();
+        assertTrue(pages.contains("/dashboard") && pages.contains("/second-brain"), pages);
+        assertTrue(!pages.contains("/assistant"), pages);
+        assertTrue(rendered.contains("Never link /assistant."), rendered);
+        assertTrue(rendered.contains("\"Waiting for you\"") && rendered.contains("\"Connected apps\""), rendered);
+    }
+
+    /**
      * The hidden note the model used to rewrite for itself is gone as a tool. The prompt must not
      * send the model looking for it, and must teach the two tools that replaced it, with the
      * confirmation the person reads in the chat.

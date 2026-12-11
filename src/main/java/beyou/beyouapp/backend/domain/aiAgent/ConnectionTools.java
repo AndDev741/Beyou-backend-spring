@@ -69,8 +69,16 @@ public class ConnectionTools {
     private static final DateTimeFormatter HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter TOOL_TIME = DateTimeFormatter.ofPattern("H:mm[:ss]");
     private static final DateTimeFormatter LOCAL_MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
-    private static final String CONNECT_HINT = "They connect it and choose the level under \"Connected apps\" on "
-            + "the Assistant page: link [Connected apps](/assistant).";
+    /**
+     * Where the person changes a connection. The link is the Second Brain page because both
+     * clients have that screen; the assistant has no page of its own to link, and a link to
+     * {@code /assistant} sent the phone to a route it does not have.
+     */
+    private static final String CONNECT_HINT = "They connect it and choose the level under \"Connected apps\", "
+            + GoogleConnectionService.CONNECTED_APPS_PLACE + ": link [Connected apps](/second-brain).";
+    /** Where the person answers a proposal. They are already there, so there is nothing to link. */
+    private static final String WAITING_PLACE = "under \"Waiting for you\" at the top of the assistant, where this "
+            + "conversation is. Do not link it.";
 
     private final GoogleConnectionService connections;
     private final GoogleApi google;
@@ -294,7 +302,7 @@ public class ConnectionTools {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("pending", all.pending().stream().map(ConnectionTools::approvalRow).toList());
         result.put("recent", all.recent().stream().limit(10).map(ConnectionTools::approvalRow).toList());
-        result.put("where", "The user answers them on the Assistant page: link [Waiting for you](/assistant).");
+        result.put("where", "The user answers them " + WAITING_PLACE);
         return result;
     }
 
@@ -406,7 +414,7 @@ public class ConnectionTools {
             }
             case APPROVAL_LIMIT_REACHED -> {
                 result.put("notDone", "Twenty proposals already wait for the user's answer. Nothing was queued.");
-                result.put("whatTheUserCanDo", "Answer the waiting ones first: link [Waiting for you](/assistant).");
+                result.put("whatTheUserCanDo", "Answer the waiting ones first, " + WAITING_PLACE);
             }
             default -> {
                 result.put("notDone", "Google did not answer properly this time.");

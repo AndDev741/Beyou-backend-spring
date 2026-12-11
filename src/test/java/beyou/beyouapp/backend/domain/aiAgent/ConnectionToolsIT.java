@@ -69,7 +69,9 @@ class ConnectionToolsIT extends ConnectionsITBase {
                 tools.searchGmail(null, null, context),
                 tools.readGmailMessage("fakemail1", context))) {
             assertThat(answer).containsKeys("notDone", "whatTheUserCanDo").doesNotContainKey("notice");
-            assertThat(answer.get("whatTheUserCanDo").toString()).contains("/assistant");
+            // The one address both clients have. The phone has no /assistant screen.
+            assertThat(answer.get("whatTheUserCanDo").toString())
+                    .contains("[Connected apps](/second-brain)").doesNotContain("/assistant");
         }
         assertThat(guard.outsideContentRead()).as("nothing from outside was read").isFalse();
     }
@@ -226,6 +228,6 @@ class ConnectionToolsIT extends ConnectionsITBase {
 
         assertThat(rows(answer, "pending")).extracting(row -> row.get("title")).containsExactly("Waiting " + tag);
         assertThat(rows(answer, "recent")).extracting(row -> row.get("title")).containsExactly("Rejected " + tag);
-        assertThat(answer.get("where").toString()).contains("/assistant");
+        assertThat(answer.get("where").toString()).contains("Waiting for you").doesNotContain("/assistant");
     }
 }

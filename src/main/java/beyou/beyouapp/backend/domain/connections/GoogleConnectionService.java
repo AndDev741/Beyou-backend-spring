@@ -65,6 +65,15 @@ public class GoogleConnectionService {
     /** An access token this close to its end is replaced before it is used. */
     private static final Duration TOKEN_MARGIN = Duration.ofSeconds(60);
 
+    /**
+     * Where "Connected apps" is, in words the model passes on. The assistant has no page: it
+     * opens over every page on the web and as a sheet on the phone, and both show the block
+     * from the top of the chat. The Second Brain page carries the same block on both clients,
+     * which makes it the one address that can be linked.
+     */
+    public static final String CONNECTED_APPS_PLACE =
+            "which opens from the top of the assistant and also sits on the Second Brain page (/second-brain)";
+
     private final GoogleApi google;
     private final ConnectedAccountRepository accounts;
     private final ConnectionTicketRepository tickets;
@@ -272,12 +281,12 @@ public class GoogleConnectionService {
         ConnectedAccount account = accounts.findByUserIdAndProvider(userId, ConnectionProvider.GOOGLE).orElse(null);
         if (account == null) {
             return "No outside app is connected. The person can connect Google Calendar and Gmail under "
-                    + "\"Connected apps\" on the Assistant page (/assistant). Until then the Google and Gmail "
+                    + "\"Connected apps\", " + CONNECTED_APPS_PLACE + ". Until then the Google and Gmail "
                     + "tools answer that nothing is connected.";
         }
         if (account.isNeedsReconnect()) {
             return "A Google account was connected but Google no longer accepts the stored access. The person "
-                    + "has to connect again under \"Connected apps\" on the Assistant page (/assistant).";
+                    + "has to connect again under \"Connected apps\", " + CONNECTED_APPS_PLACE + ".";
         }
         return "A Google account is connected. Google Calendar: "
                 + describe(effectiveLevel(account, GoogleSource.GOOGLE_CALENDAR), "read events",
@@ -285,7 +294,7 @@ public class GoogleConnectionService {
                 + ". Gmail: "
                 + describe(effectiveLevel(account, GoogleSource.GMAIL), "search and read mail",
                         "search and read mail and queue emails for the person's approval")
-                + ". The person changes these under \"Connected apps\" on the Assistant page (/assistant).";
+                + ". The person changes these under \"Connected apps\", " + CONNECTED_APPS_PLACE + ".";
     }
 
     private static String describe(ConnectionLevel level, String read, String act) {
