@@ -214,6 +214,18 @@ BEFREE_URL=
 # Never set outside tests: swaps Notion for an in-memory stand-in. Prod refuses to start with it.
 # CONNECTIONS_NOTION_FAKE=false
 
+# Phone notifications for the assistant, through Firebase Cloud Messaging. The value is the
+# service account document from the Firebase console (Project settings, Service accounts,
+# Generate new private key): the JSON itself on one line, or its Base64. Empty: no push.
+# FCM_SERVICE_ACCOUNT_JSON=
+# Reminding a phone of proposals that wait: the switch, how long one waits first, and the
+# pause between two reminders to one account.
+# PUSH_REMINDER_ENABLED=true
+# PUSH_REMINDER_AFTER_MINUTES=15
+# PUSH_REMINDER_COOL_DOWN_MINUTES=180
+# Never set outside tests: swaps Firebase for an in-memory stand-in. Prod refuses to start with it.
+# PUSH_FAKE=false
+
 # The assistant's own check. For an account that switched it on, once a day at the local hour
 # below, it reads new mail and the next three days of Google Calendar next to the Beyou routine
 # and writes a note in the "Assistant updates" conversation only when something deserves it.

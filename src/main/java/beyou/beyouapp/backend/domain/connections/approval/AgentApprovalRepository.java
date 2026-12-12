@@ -101,4 +101,33 @@ public interface AgentApprovalRepository extends JpaRepository<AgentApproval, UU
             + "and coalesce(a.decidedAt, a.expiresAt) < :before")
     int deleteClosedBefore(@Param("userId") UUID userId, @Param("before") Instant before,
             @Param("pending") ApprovalStatus pending);
+
+    /** Proposals a person can still answer: open, not being run right now and not past their time. */
+    @Query("select count(a) from AgentApproval a where a.userId = :userId and a.status = :pending "
+            + "and a.decidedAt is null and a.expiresAt > :now")
+    long countWaiting(@Param("userId") UUID userId, @Param("pending") ApprovalStatus pending,
+            @Param("now") Instant now);
+
+    /** The last time a phone notification about this account's proposals went out, or null. */
+    @Query("select max(a.pushSentAt) from AgentApproval a where a.userId = :userId")
+    Instant lastPush(@Param("userId") UUID userId);
+
+    /**
+     * Marks the waiting proposals no notification has counted yet, made at or before a moment.
+     * The update is the claim: of two reminder runs, one gets a count above zero and sends.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update AgentApproval a set a.pushSentAt = :now where a.userId = :userId and a.status = :pending "
+            + "and a.decidedAt is null and a.pushSentAt is null and a.createdAt <= :madeBy and a.expiresAt > :now")
+    int markPushed(@Param("userId") UUID userId, @Param("pending") ApprovalStatus pending,
+            @Param("madeBy") Instant madeBy, @Param("now") Instant now);
+
+    /** The proposals a note brought with it, which that note's own notification counts. */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update AgentApproval a set a.pushSentAt = :now where a.userId = :userId and a.id in :ids "
+            + "and a.pushSentAt is null")
+    int markPushedByIds(@Param("userId") UUID userId, @Param("ids") java.util.Collection<UUID> ids,
+            @Param("now") Instant now);
 }

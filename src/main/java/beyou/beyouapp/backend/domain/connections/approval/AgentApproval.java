@@ -93,4 +93,11 @@ public class AgentApproval {
 
     @Column(length = 1000)
     private String link;
+
+    /**
+     * When a phone notification that counted this proposal went out (V53). Null until then,
+     * which is what the reminder looks for, so one proposal causes at most one notification.
+     */
+    @Column(name = "push_sent_at")
+    private Instant pushSentAt;
 }
