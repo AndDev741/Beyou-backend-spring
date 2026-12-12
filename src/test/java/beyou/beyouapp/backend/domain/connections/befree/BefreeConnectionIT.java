@@ -154,7 +154,10 @@ class BefreeConnectionIT extends ConnectionsITBase {
 
         assertThat(dto.level()).isEqualTo(ACT);
         assertThat(dto.granted()).containsExactly(READ, ACT);
-        assertThat(befree.describeForPrompt(admin)).contains("read and act", "queueBefreeAction", "waits for their OK");
+        assertThat(befree.describeForPrompt(admin)).contains("read and act", "queueBefreeAction", "waits for their OK")
+                // Seen with the live model on 2026-12-12: a "beFree ledger" link that led to
+                // /second-brain, and a held updateChatContext call after a ledger read.
+                .contains("never write a link for it", "updateChatContext among them");
     }
 
     @Test
