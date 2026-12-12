@@ -112,7 +112,9 @@ public final class AgentToolDomains {
             Map.entry("queueEmail", List.of("approvals")),
             // beFree. listBefreeTools and callBefreeRead only read; a proposed change is one
             // more card in the same queue.
-            Map.entry("queueBefreeAction", List.of("approvals")));
+            Map.entry("queueBefreeAction", List.of("approvals")),
+            // Notion, the same: listNotionTools and callNotionRead only read.
+            Map.entry("queueNotionAction", List.of("approvals")));
 
     private AgentToolDomains() {}
 

@@ -26,10 +26,11 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApi.ToolInfo;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApi.ToolResult;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApi.Tokens;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApiException.Kind;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppApi.ToolInfo;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppApi.ToolResult;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppApi.Tokens;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppException.Kind;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -214,13 +215,13 @@ class BefreeRealServerIT {
         Thread.sleep(62_000);
 
         assertThatThrownBy(() -> api.refresh(client, first.refreshToken()))
-                .isInstanceOfSatisfying(BefreeApiException.class,
+                .isInstanceOfSatisfying(McpAppException.class,
                         refused -> assertThat(refused.kind()).isEqualTo(Kind.UNAUTHORIZED));
         assertThatThrownBy(() -> api.refresh(client, second.refreshToken()))
-                .isInstanceOfSatisfying(BefreeApiException.class,
+                .isInstanceOfSatisfying(McpAppException.class,
                         refused -> assertThat(refused.kind()).isEqualTo(Kind.UNAUTHORIZED));
         assertThatThrownBy(() -> api.listTools(second.accessToken()))
-                .isInstanceOfSatisfying(BefreeApiException.class,
+                .isInstanceOfSatisfying(McpAppException.class,
                         refused -> assertThat(refused.kind()).isEqualTo(Kind.UNAUTHORIZED));
     }
 
@@ -250,13 +251,13 @@ class BefreeRealServerIT {
         String code = codeFor(client, verifier, true);
 
         assertThatThrownBy(() -> api.exchange(client, REDIRECT, code, verifier()))
-                .isInstanceOf(BefreeApiException.class);
+                .isInstanceOf(McpAppException.class);
         // beFree may retire a code at the first wrong attempt; either way a second attempt with
         // the right verifier after a successful one must fail.
         String second = codeFor(client, verifier, true);
         Tokens first = api.exchange(client, REDIRECT, second, verifier);
         assertThatThrownBy(() -> api.exchange(client, REDIRECT, second, verifier))
-                .isInstanceOfSatisfying(BefreeApiException.class,
+                .isInstanceOfSatisfying(McpAppException.class,
                         refused -> assertThat(refused.kind()).isEqualTo(Kind.UNAUTHORIZED));
         api.revoke(first.refreshToken());
     }
@@ -266,7 +267,7 @@ class BefreeRealServerIT {
     @DisplayName("an address beFree was not told about is refused at registration")
     void anUnknownAddress() {
         assertThatThrownBy(() -> api.register("https://not-on-the-list.example/"))
-                .isInstanceOfSatisfying(BefreeApiException.class,
+                .isInstanceOfSatisfying(McpAppException.class,
                         refused -> assertThat(refused.kind()).isEqualTo(Kind.REFUSED));
     }
 
@@ -275,7 +276,7 @@ class BefreeRealServerIT {
     @DisplayName("a token that was never issued is told apart from a server that is down")
     void anUnknownToken() {
         assertThatThrownBy(() -> api.listTools("not-a-token"))
-                .isInstanceOfSatisfying(BefreeApiException.class,
+                .isInstanceOfSatisfying(McpAppException.class,
                         refused -> assertThat(refused.kind()).isEqualTo(Kind.UNAUTHORIZED));
     }
 
@@ -286,10 +287,10 @@ class BefreeRealServerIT {
         assertThat(api.revoke(tokens.refreshToken())).isTrue();
 
         assertThatThrownBy(() -> api.callTool(tokens.accessToken(), "today", Map.of()))
-                .isInstanceOfSatisfying(BefreeApiException.class,
+                .isInstanceOfSatisfying(McpAppException.class,
                         refused -> assertThat(refused.kind()).isEqualTo(Kind.UNAUTHORIZED));
         assertThatThrownBy(() -> api.refresh(clientId, tokens.refreshToken()))
-                .isInstanceOfSatisfying(BefreeApiException.class,
+                .isInstanceOfSatisfying(McpAppException.class,
                         refused -> assertThat(refused.kind()).isEqualTo(Kind.UNAUTHORIZED));
     }
 

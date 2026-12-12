@@ -14,8 +14,8 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import beyou.beyouapp.backend.domain.connections.befree.BefreeApi;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApiException;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApiException.Kind;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppException;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppException.Kind;
 import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
 import lombok.extern.slf4j.Slf4j;
 
@@ -99,7 +99,7 @@ public class FakeBefreeApi implements BefreeApi {
                 || codeVerifier == null || !BefreeConnectionService.challengeOf(codeVerifier).equals(parts[2])
                 // Spent the moment it is presented, right or wrong, as the real one does.
                 || !spentCodes.add(code)) {
-            throw new BefreeApiException(Kind.REFUSED, "Not a code the fake beFree issued to this client");
+            throw new McpAppException(Kind.REFUSED, "Not a code the fake beFree issued to this client");
         }
         String grantId = "g" + counter.getAndIncrement();
         return issue(grantId, parts[0].equals("w"));
@@ -111,7 +111,7 @@ public class FakeBefreeApi implements BefreeApi {
         String grantId = grantOf(refreshToken, REFRESH_PREFIX);
         Grant grant = grantId == null ? null : grants.get(grantId);
         if (grant == null || !grant.refreshToken().equals(refreshToken)) {
-            throw new BefreeApiException(Kind.UNAUTHORIZED, "The fake beFree retired that refresh token");
+            throw new McpAppException(Kind.UNAUTHORIZED, "The fake beFree retired that refresh token");
         }
         return issue(grantId, grant.write());
     }
@@ -178,7 +178,7 @@ public class FakeBefreeApi implements BefreeApi {
         String grantId = grantOf(accessToken, ACCESS_PREFIX);
         Grant grant = grantId == null ? null : grants.get(grantId);
         if (grant == null) {
-            throw new BefreeApiException(Kind.UNAUTHORIZED, "The fake beFree does not know that access token");
+            throw new McpAppException(Kind.UNAUTHORIZED, "The fake beFree does not know that access token");
         }
         return grant;
     }
@@ -194,7 +194,7 @@ public class FakeBefreeApi implements BefreeApi {
 
     private void up() {
         if (unreachable) {
-            throw new BefreeApiException(Kind.UNREACHABLE, "The fake beFree is switched to unreachable");
+            throw new McpAppException(Kind.UNREACHABLE, "The fake beFree is switched to unreachable");
         }
     }
 

@@ -10,6 +10,7 @@ import beyou.beyouapp.backend.domain.checkday.EntityCheckDay;
 import beyou.beyouapp.backend.domain.checkday.EntityCheckDayRepository;
 import beyou.beyouapp.backend.domain.connections.ConnectedAccountRepository;
 import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
+import beyou.beyouapp.backend.domain.connections.notion.NotionConnectionService;
 import beyou.beyouapp.backend.domain.connections.approval.ApprovalService;
 import beyou.beyouapp.backend.domain.connections.pass.AgentHomeService;
 import beyou.beyouapp.backend.domain.common.CheckProgress;
@@ -126,6 +127,7 @@ public class UserExportService {
     private final SecondBrainStore secondBrainStore;
     private final ConnectedAccountRepository connectedAccountRepository;
     private final BefreeConnectionService befreeConnectionService;
+    private final NotionConnectionService notionConnectionService;
     private final ApprovalService approvalService;
     private final AgentHomeService agentHomeService;
     private final SecondBrainFactRepository secondBrainFactRepository;
@@ -362,6 +364,10 @@ public class UserExportService {
         Map<String, Object> befree = befreeConnectionService.exportForUser(userId);
         if (befree != null) {
             connectedApps.add(befree);
+        }
+        Map<String, Object> notion = notionConnectionService.exportForUser(userId);
+        if (notion != null) {
+            connectedApps.add(notion);
         }
         export.put("connectedApps", connectedApps);
 

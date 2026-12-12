@@ -27,6 +27,8 @@ import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
 import beyou.beyouapp.backend.domain.connections.GoogleSource;
 import beyou.beyouapp.backend.domain.connections.befree.BefreeApi;
 import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppApi;
+import beyou.beyouapp.backend.domain.connections.notion.NotionConnectionService;
 import beyou.beyouapp.backend.domain.connections.google.GoogleApi;
 import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.ErrorKey;
@@ -54,7 +56,7 @@ import tools.jackson.databind.ObjectMapper;
  * could not be reached) the claim is given back and the proposal stays pending with the reason
  * on it, so fixing the cause and tapping again is enough.
  *
- * <p>No transaction spans a call to Google or beFree. Every repository call is its own.
+ * <p>No transaction spans a call to Google, beFree or Notion. Every repository call is its own.
  */
 @Service
 @Slf4j
@@ -64,6 +66,8 @@ public class ApprovalService {
     static final Duration MAIL_TTL = Duration.ofDays(7);
     /** A change to the ledger nobody answered about in a week was proposed for a week that is over. */
     static final Duration BEFREE_TTL = Duration.ofDays(7);
+    /** A page or an edit nobody answered about in a week is no longer what the conversation was about. */
+    static final Duration NOTION_TTL = Duration.ofDays(7);
     /** How far back the "recent" list looks. */
     static final Duration RECENT = Duration.ofDays(7);
     static final int RECENT_MAX = 20;
@@ -79,14 +83,20 @@ public class ApprovalService {
     static final int NOTE_MAX = 1000;
     /** The arguments of a proposed beFree call, as JSON. A transaction is a few dozen characters. */
     static final int BEFREE_ARGUMENTS_MAX = 4000;
+    /** The arguments of a proposed Notion call, as JSON. A page with a few screens of text fits. */
+    static final int NOTION_ARGUMENTS_MAX = 8000;
+    static final int LINK_MAX = 500;
 
     /** Errors after which nothing was done outside Beyou, so the proposal can wait and be tried again. */
     private static final Set<ErrorKey> NOTHING_DONE = Set.of(
             ErrorKey.CONNECTION_NOT_CONNECTED, ErrorKey.CONNECTION_CONSENT_NEEDED, ErrorKey.GOOGLE_API_DISABLED,
-            ErrorKey.BEFREE_UNREACHABLE);
+            ErrorKey.BEFREE_UNREACHABLE, ErrorKey.NOTION_UNREACHABLE);
 
     private static final Pattern ADDRESS = Pattern.compile("^[^\\s@<>,;\"]{1,64}@[^\\s@<>,;\"]{1,255}\\.[^\\s@<>,;\"]{2,63}$");
     private static final Pattern MESSAGE_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    /** A page's address as Notion writes it in a tool's answer. Nothing else in an answer becomes a link. */
+    private static final Pattern NOTION_PAGE = Pattern.compile(
+            "https://(?:www\\.)?notion\\.(?:so|com)/[A-Za-z0-9_\\-/%.~]{1,400}(?:\\?[A-Za-z0-9_\\-=&%.~]{1,90})?");
     private static final DateTimeFormatter HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm");
     private static final TypeReference<LinkedHashMap<String, Object>> DETAIL = new TypeReference<>() {};
 
@@ -94,16 +104,19 @@ public class ApprovalService {
     private final GoogleConnectionService connections;
     private final GoogleApi google;
     private final BefreeConnectionService befree;
+    private final NotionConnectionService notion;
     private final CalendarService calendarService;
     private final ObjectMapper mapper;
     private Clock clock = Clock.systemUTC();
 
     public ApprovalService(AgentApprovalRepository approvals, GoogleConnectionService connections,
-            GoogleApi google, BefreeConnectionService befree, CalendarService calendarService, ObjectMapper mapper) {
+            GoogleApi google, BefreeConnectionService befree, NotionConnectionService notion,
+            CalendarService calendarService, ObjectMapper mapper) {
         this.approvals = approvals;
         this.connections = connections;
         this.google = google;
         this.befree = befree;
+        this.notion = notion;
         this.calendarService = calendarService;
         this.mapper = mapper;
     }
@@ -251,6 +264,37 @@ public class ApprovalService {
                 clock.instant().plus(BEFREE_TTL));
     }
 
+    /**
+     * One call to a tool of Notion that changes something in the person's workspace.
+     *
+     * @param summary what the change is in the person's words, shown as the card's title:
+     *                "Create the page 'Reading list 2027'"
+     * @throws IllegalArgumentException when Notion has no such tool, the tool only reads, or the
+     *                                  summary is missing, with a message the model can act on
+     * @throws BusinessException        {@code CONNECTION_NOT_CONNECTED}, {@code CONNECTION_CONSENT_NEEDED}
+     *                                  below "read and act", {@code NOTION_UNREACHABLE},
+     *                                  {@code NOTION_REQUEST_FAILED}, {@code APPROVAL_LIMIT_REACHED}
+     */
+    public Queued queueNotion(User user, String tool, Map<String, Object> arguments, String summary,
+            String reason, ApprovalOrigin origin, UUID chatId) {
+        // Asked of Notion itself: the tool exists and is one that changes something. A read has
+        // nothing to approve, and a name the model made up would fail a week later.
+        McpAppApi.ToolInfo info = notion.changingTool(user, tool);
+        String cleanSummary = required(summary, "summary", AgentApproval.TITLE_MAX);
+        Map<String, Object> given = arguments == null ? Map.of() : arguments;
+        if (mapper.writeValueAsString(given).length() > NOTION_ARGUMENTS_MAX) {
+            throw new IllegalArgumentException("The arguments are longer than " + NOTION_ARGUMENTS_MAX
+                    + " characters. Propose a shorter page, or one change at a time");
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("tool", info.name());
+        detail.put("toolTitle", info.title() == null || info.title().isBlank() ? info.name() : info.title());
+        detail.put("summary", cleanSummary);
+        detail.put("arguments", new LinkedHashMap<>(given));
+        return queue(user, ApprovalKind.NOTION_ACTION, cleanSummary, detail, reason, origin, chatId,
+                clock.instant().plus(NOTION_TTL));
+    }
+
     private Queued queue(User user, ApprovalKind kind, String title, Map<String, Object> detail, String reason,
             ApprovalOrigin origin, UUID chatId, Instant expiresAt) {
         String json = mapper.writeValueAsString(detail);
@@ -288,9 +332,11 @@ public class ApprovalService {
     public ApprovalsDTO list(UUID userId) {
         Instant now = clock.instant();
         approvals.expire(userId, now, ApprovalStatus.EXPIRED, ApprovalStatus.PENDING);
-        // The beFree ones first, with beFree's error; what is left was meant for Google.
+        // The beFree and Notion ones first, each with its own error; what is left was meant for Google.
         approvals.failStuckOfKind(userId, ApprovalKind.BEFREE_ACTION, now.minus(STUCK_AFTER),
                 ErrorKey.BEFREE_REQUEST_FAILED.name(), ApprovalStatus.FAILED, ApprovalStatus.PENDING);
+        approvals.failStuckOfKind(userId, ApprovalKind.NOTION_ACTION, now.minus(STUCK_AFTER),
+                ErrorKey.NOTION_REQUEST_FAILED.name(), ApprovalStatus.FAILED, ApprovalStatus.PENDING);
         approvals.failStuck(userId, now.minus(STUCK_AFTER), ErrorKey.GOOGLE_REQUEST_FAILED.name(),
                 ApprovalStatus.FAILED, ApprovalStatus.PENDING);
         approvals.deleteClosedBefore(userId, now.minus(KEEP_CLOSED), ApprovalStatus.PENDING);
@@ -349,8 +395,11 @@ public class ApprovalService {
                 log.warn("A {} proposal of user {} failed: {}", approval.getKind(), user.getId(), e.getErrorKey());
             }
         } catch (RuntimeException e) {
-            ErrorKey key = approval.getKind() == ApprovalKind.BEFREE_ACTION
-                    ? ErrorKey.BEFREE_REQUEST_FAILED : ErrorKey.GOOGLE_REQUEST_FAILED;
+            ErrorKey key = switch (approval.getKind()) {
+                case BEFREE_ACTION -> ErrorKey.BEFREE_REQUEST_FAILED;
+                case NOTION_ACTION -> ErrorKey.NOTION_REQUEST_FAILED;
+                default -> ErrorKey.GOOGLE_REQUEST_FAILED;
+            };
             approvals.finish(id, ApprovalStatus.FAILED, null, key.name(), ApprovalStatus.PENDING);
             log.error("A {} proposal of user {} failed unexpectedly", approval.getKind(), user.getId(), e);
         }
@@ -407,6 +456,17 @@ public class ApprovalService {
                     throw new BusinessException(ErrorKey.BEFREE_REQUEST_FAILED, "beFree refused the change");
                 }
                 yield null;
+            }
+            case NOTION_ACTION -> {
+                Object arguments = detail.get("arguments");
+                McpAppApi.ToolResult result = notion.act(user, (String) detail.get("tool"),
+                        arguments instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of());
+                if (result.error()) {
+                    // Notion itself said no: a page it cannot find, a property it does not
+                    // have. What it said is not shown; it may quote the workspace.
+                    throw new BusinessException(ErrorKey.NOTION_REQUEST_FAILED, "Notion refused the change");
+                }
+                yield notionPage(result.text());
             }
         };
     }
@@ -498,5 +558,19 @@ public class ApprovalService {
     /** Test seam. */
     void setClock(Clock clock) {
         this.clock = clock;
+    }
+
+    /** The first Notion page address in a tool's answer, so the card can open what was made. Null when there is none. */
+    static String notionPage(String answer) {
+        if (answer == null) {
+            return null;
+        }
+        java.util.regex.Matcher found = NOTION_PAGE.matcher(answer);
+        if (!found.find()) {
+            return null;
+        }
+        // A full stop that ended the sentence the address stood in is not part of it.
+        String address = found.group().replaceAll("[.~]+$", "");
+        return address.length() <= LINK_MAX ? address : null;
     }
 }

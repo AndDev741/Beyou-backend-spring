@@ -21,10 +21,11 @@ import org.springframework.web.client.RestClient;
 
 import com.sun.net.httpserver.HttpServer;
 
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApi.ToolInfo;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApi.ToolResult;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApi.Tokens;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApiException.Kind;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppApi.ToolInfo;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppApi.ToolResult;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppApi.Tokens;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppException.Kind;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -142,7 +143,7 @@ class BefreeHttpApiTest {
         handler = request -> Answer.json(400, "{\"error\":\"invalid_redirect_uri\"}");
 
         assertThatThrownBy(() -> api.register("https://elsewhere.example.com/"))
-                .isInstanceOfSatisfying(BefreeApiException.class, e -> assertThat(e.kind()).isEqualTo(Kind.REFUSED));
+                .isInstanceOfSatisfying(McpAppException.class, e -> assertThat(e.kind()).isEqualTo(Kind.REFUSED));
     }
 
     @Test
@@ -188,7 +189,7 @@ class BefreeHttpApiTest {
         handler = request -> Answer.json(400, "{\"error\":\"invalid_grant\",\"error_description\":\"retired\"}");
 
         assertThatThrownBy(() -> api.refresh("client_abc", "r0"))
-                .isInstanceOfSatisfying(BefreeApiException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAUTHORIZED));
+                .isInstanceOfSatisfying(McpAppException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAUTHORIZED));
     }
 
     @Test
@@ -268,11 +269,11 @@ class BefreeHttpApiTest {
         handler = request -> new Answer(401, null, "", null);
 
         assertThatThrownBy(() -> api.listTools("token-1"))
-                .isInstanceOfSatisfying(BefreeApiException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAUTHORIZED));
+                .isInstanceOfSatisfying(McpAppException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAUTHORIZED));
 
         handler = request -> mcp(request, message -> new Answer(401, null, "", null));
         assertThatThrownBy(() -> api.callTool("token-2", "t", Map.of()))
-                .isInstanceOfSatisfying(BefreeApiException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAUTHORIZED));
+                .isInstanceOfSatisfying(McpAppException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAUTHORIZED));
     }
 
     @Test
@@ -326,7 +327,7 @@ class BefreeHttpApiTest {
     void failedAndUnreachable() throws IOException {
         handler = request -> mcp(request, message -> Answer.json(503, "{}"));
         assertThatThrownBy(() -> api.callTool("token-1", "t", Map.of()))
-                .isInstanceOfSatisfying(BefreeApiException.class, e -> assertThat(e.kind()).isEqualTo(Kind.FAILED));
+                .isInstanceOfSatisfying(McpAppException.class, e -> assertThat(e.kind()).isEqualTo(Kind.FAILED));
 
         int closedPort;
         try (ServerSocket socket = new ServerSocket(0)) {
@@ -335,7 +336,7 @@ class BefreeHttpApiTest {
         BefreeHttpApi nowhere = new BefreeHttpApi("http://127.0.0.1:" + closedPort, mapper,
                 RestClient.builder().requestFactory(BefreeHttpApi.requestFactory()).build());
         assertThatThrownBy(() -> nowhere.register("https://app.example.com/"))
-                .isInstanceOfSatisfying(BefreeApiException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNREACHABLE));
+                .isInstanceOfSatisfying(McpAppException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNREACHABLE));
     }
 
     @Test

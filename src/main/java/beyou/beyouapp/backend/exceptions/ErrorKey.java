@@ -251,4 +251,8 @@ public enum ErrorKey {
     BEFREE_UNREACHABLE,
     // beFree answered with an error, timed out, or refused the change it was asked to make.
     BEFREE_REQUEST_FAILED,
+    // Notion as a connected app (V52). The server could not be reached at all, so nothing was done.
+    NOTION_UNREACHABLE,
+    // Notion answered with an error, timed out, or refused the change it was asked to make.
+    NOTION_REQUEST_FAILED,
 }

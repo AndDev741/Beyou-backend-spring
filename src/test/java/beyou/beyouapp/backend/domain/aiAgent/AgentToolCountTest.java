@@ -66,9 +66,18 @@ class AgentToolCountTest {
         return namesOn(Tools.class, ConnectionTools.class);
     }
 
-    /** Those, and the ones an account with beFree connected gets on top. */
+    @Test
+    @DisplayName("Notion adds three tools, as the AiAgentService javadoc says")
+    void notionAddsThree() throws IOException {
+        assertThat(namesOn(NotionTools.class))
+                .containsExactlyInAnyOrder("listNotionTools", "callNotionRead", "queueNotionAction");
+        assertThat(Files.readString(SERVICE_SOURCE, StandardCharsets.UTF_8))
+                .contains("the three tools of {@link NotionTools}");
+    }
+
+    /** Those, and the ones an account with beFree or Notion connected gets on top. */
     static List<String> allToolNames() {
-        return namesOn(Tools.class, ConnectionTools.class, BefreeTools.class);
+        return namesOn(Tools.class, ConnectionTools.class, BefreeTools.class, NotionTools.class);
     }
 
     private static List<String> namesOn(Class<?>... beans) {

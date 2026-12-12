@@ -295,6 +295,20 @@ connections:
     # true swaps beFree for an in-memory stand-in (FakeBefreeApi). Set in the e2e and test
     # profiles only. The server refuses to start with it under the prod profile.
     fake: ${CONNECTIONS_BEFREE_FAKE:false}
+  # Notion as a connected app, through Notion's hosted MCP server and its own sign-in.
+  notion:
+    # Notion's MCP server. Set NOTION_MCP_URL to an empty value to switch the feature off:
+    # the clients are then told nothing about it and the assistant gets no Notion tool.
+    # Nothing has to be registered at Notion by hand. This server registers itself there the
+    # first time somebody connects, returning to FRONTEND_URL exactly as it is written.
+    url: ${NOTION_MCP_URL:https://mcp.notion.com}
+    # Only an account with the ADMIN role is shown Notion, until the owner opens it to
+    # everybody. The end-to-end stack turns this off, since nothing there can make an
+    # administrator.
+    admins-only: ${CONNECTIONS_NOTION_ADMINS_ONLY:true}
+    # true swaps Notion for an in-memory stand-in (FakeNotionApi). Set in the e2e and test
+    # profiles only. The server refuses to start with it under the prod profile.
+    fake: ${CONNECTIONS_NOTION_FAKE:false}
 
 # The assistant's own pass: once a day, for an account that switched it on, it reads new mail
 # and the next three days of Google Calendar and writes a note only when something deserves it.
