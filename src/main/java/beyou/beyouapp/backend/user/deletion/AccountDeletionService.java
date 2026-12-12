@@ -23,6 +23,7 @@ import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserService;
 import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
 import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
+import beyou.beyouapp.backend.domain.connections.notion.NotionConnectionService;
 import beyou.beyouapp.backend.user.apple.AppleTokenRevocation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -57,6 +58,7 @@ public class AccountDeletionService {
     private final AppleTokenRevocation appleTokenRevocation;
     private final GoogleConnectionService googleConnections;
     private final BefreeConnectionService befreeConnections;
+    private final NotionConnectionService notionConnections;
 
     @Value("${account-deletion.code-ttl-minutes:15}")
     private long codeTtlMinutes;
@@ -164,6 +166,8 @@ public class AccountDeletionService {
         googleConnections.revokeAfterCommit(user);
         // And for beFree, where the grant would otherwise stay listed among the connected apps.
         befreeConnections.revokeAfterCommit(user);
+        // And for Notion, for the same reason.
+        notionConnections.revokeAfterCommit(user);
         return userService.deleteUser(user);
     }
 

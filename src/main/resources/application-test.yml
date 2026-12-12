@@ -165,6 +165,9 @@ connections:
   # No test can reach a real beFree. Administrators only, as in production.
   befree:
     fake: true
+  # Nor a real Notion. Administrators only, as in production.
+  notion:
+    fake: true
 
 agent:
   pass:

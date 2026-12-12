@@ -204,6 +204,10 @@ connections:
   befree:
     fake: true
     admins-only: false
+  # The in-memory Notion, open to every account for the same reason.
+  notion:
+    fake: true
+    admins-only: false
 
 agent:
   pass:

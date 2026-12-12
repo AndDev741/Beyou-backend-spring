@@ -26,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import beyou.beyouapp.backend.domain.connections.ConnectionLevel;
 import beyou.beyouapp.backend.domain.connections.befree.fake.FakeBefreeApi;
 import beyou.beyouapp.backend.domain.connections.dto.ConnectionsDTO;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppException;
 import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.ErrorKey;
 import beyou.beyouapp.backend.integration.connections.ConnectionsITBase;
@@ -458,7 +459,7 @@ class BefreeConnectionIT extends ConnectionsITBase {
 
         String answer = befree.withBefree(admin, READ, token -> {
             if (calls.incrementAndGet() == 1) {
-                throw new BefreeApiException(BefreeApiException.Kind.UNAUTHORIZED, "expired early");
+                throw new McpAppException(McpAppException.Kind.UNAUTHORIZED, "expired early");
             }
             return "read with " + token;
         });
@@ -510,7 +511,7 @@ class BefreeConnectionIT extends ConnectionsITBase {
         connect(admin, READ);
 
         assertKey(() -> befree.withBefree(admin, READ, token -> {
-            throw new BefreeApiException(BefreeApiException.Kind.FAILED, "502");
+            throw new McpAppException(McpAppException.Kind.FAILED, "502");
         }), ErrorKey.BEFREE_REQUEST_FAILED);
 
         assertThat(befree.get(admin).needsReconnect()).isFalse();

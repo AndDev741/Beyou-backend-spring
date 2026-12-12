@@ -26,9 +26,10 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import beyou.beyouapp.backend.domain.connections.ConnectionLevel;
 import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
 import beyou.beyouapp.backend.domain.connections.TokenCipher;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApi.ToolInfo;
-import beyou.beyouapp.backend.domain.connections.befree.BefreeApi.ToolResult;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppApi.ToolInfo;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppApi.ToolResult;
 import beyou.beyouapp.backend.domain.connections.dto.ConnectionsDTO;
+import beyou.beyouapp.backend.domain.connections.mcp.McpAppException;
 import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.ErrorKey;
 import beyou.beyouapp.backend.user.User;
@@ -163,9 +164,9 @@ public class BefreeConnectionService {
         String clientId;
         try {
             clientId = api.register(redirectUri);
-        } catch (BefreeApiException e) {
+        } catch (McpAppException e) {
             log.warn("beFree would not register this server for user {}: {}", user.getId(), e.kind());
-            throw e.kind() == BefreeApiException.Kind.UNREACHABLE
+            throw e.kind() == McpAppException.Kind.UNREACHABLE
                     ? new BusinessException(ErrorKey.BEFREE_UNREACHABLE, "beFree could not be reached")
                     : new BusinessException(ErrorKey.CONNECTION_OAUTH_FAILED, "beFree did not start the connection");
         }
@@ -205,7 +206,7 @@ public class BefreeConnectionService {
         BefreeApi.Tokens tokens;
         try {
             tokens = api.exchange(row.getPendingClientId(), redirectUri, code, cipher.decrypt(row.getPendingVerifierEnc()));
-        } catch (BefreeApiException | IllegalStateException e) {
+        } catch (McpAppException | IllegalStateException e) {
             log.warn("beFree refused the connection code for user {}", user.getId());
             throw new BusinessException(ErrorKey.CONNECTION_OAUTH_FAILED, "beFree did not complete the connection");
         }
@@ -407,16 +408,16 @@ public class BefreeConnectionService {
         String token = accessToken(userId, null);
         try {
             return call.apply(token);
-        } catch (BefreeApiException first) {
-            if (first.kind() != BefreeApiException.Kind.UNAUTHORIZED) {
+        } catch (McpAppException first) {
+            if (first.kind() != McpAppException.Kind.UNAUTHORIZED) {
                 throw translate(first);
             }
             // A 401 on a token this instance thought was good. One fresh token, one more try,
             // and then the grant is taken as gone.
             try {
                 return call.apply(accessToken(userId, token));
-            } catch (BefreeApiException second) {
-                if (second.kind() == BefreeApiException.Kind.UNAUTHORIZED) {
+            } catch (McpAppException second) {
+                if (second.kind() == McpAppException.Kind.UNAUTHORIZED) {
                     markNeedsReconnect(userId);
                     throw new BusinessException(ErrorKey.CONNECTION_NOT_CONNECTED, "beFree no longer accepts the stored access");
                 }
@@ -425,8 +426,8 @@ public class BefreeConnectionService {
         }
     }
 
-    private static BusinessException translate(BefreeApiException e) {
-        return e.kind() == BefreeApiException.Kind.UNREACHABLE
+    private static BusinessException translate(McpAppException e) {
+        return e.kind() == McpAppException.Kind.UNREACHABLE
                 ? new BusinessException(ErrorKey.BEFREE_UNREACHABLE, "beFree could not be reached")
                 : new BusinessException(ErrorKey.BEFREE_REQUEST_FAILED, "beFree did not answer properly");
     }
@@ -461,8 +462,8 @@ public class BefreeConnectionService {
             BefreeApi.Tokens fresh;
             try {
                 fresh = api.refresh(row.getClientId(), refreshToken);
-            } catch (BefreeApiException e) {
-                if (e.kind() == BefreeApiException.Kind.UNAUTHORIZED || e.kind() == BefreeApiException.Kind.REFUSED) {
+            } catch (McpAppException e) {
+                if (e.kind() == McpAppException.Kind.UNAUTHORIZED || e.kind() == McpAppException.Kind.REFUSED) {
                     markNeedsReconnect(userId);
                     throw new BusinessException(ErrorKey.CONNECTION_NOT_CONNECTED, "beFree no longer accepts the stored access");
                 }

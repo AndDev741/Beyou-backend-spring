@@ -46,6 +46,7 @@ import beyou.beyouapp.backend.domain.aiAgent.dto.AgentEvent;
 import beyou.beyouapp.backend.domain.common.UserDateResolver;
 import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
 import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
+import beyou.beyouapp.backend.domain.connections.notion.NotionConnectionService;
 import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserLanguage;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -91,9 +92,14 @@ public class AiAgentService {
     private final SecondBrainService secondBrainService;
     private final GoogleConnectionService connections;
     private final BefreeConnectionService befree;
+    private final NotionConnectionService notion;
     private final Object[] toolCallbacks;
     /** The same, plus the three beFree tools: for the turns of an account that has beFree switched on. */
     private final Object[] toolCallbacksWithBefree;
+    /** The same, plus the three Notion tools: for the turns of an account that has Notion switched on. */
+    private final Object[] toolCallbacksWithNotion;
+    /** With both apps switched on. */
+    private final Object[] toolCallbacksWithBefreeAndNotion;
     private final Resource systemTemplate;
 
     // emitter.send() is BLOCKING: a stalled client applies TCP backpressure and
@@ -121,8 +127,10 @@ public class AiAgentService {
             Tools tools,
             ConnectionTools connectionTools,
             BefreeTools befreeTools,
+            NotionTools notionTools,
             GoogleConnectionService connections,
             BefreeConnectionService befree,
+            NotionConnectionService notion,
             MeterRegistry meterRegistry,
             @Value("classpath:/prompts/aiAgent.st") Resource systemTemplate,
             @Value("${ai.agent.tool-choice:}") String toolChoice) {
@@ -133,14 +141,29 @@ public class AiAgentService {
         this.secondBrainService = secondBrainService;
         this.connections = connections;
         this.befree = befree;
-        this.toolCallbacks = Arrays.stream(ToolCallbacks.from(tools, connectionTools))
-                .map(callback -> (Object) new MeteredToolCallback(callback, meterRegistry))
-                .toArray();
-        this.toolCallbacksWithBefree = Arrays.stream(ToolCallbacks.from(tools, connectionTools, befreeTools))
-                .map(callback -> (Object) new MeteredToolCallback(callback, meterRegistry))
-                .toArray();
+        this.notion = notion;
+        this.toolCallbacks = metered(meterRegistry, tools, connectionTools);
+        this.toolCallbacksWithBefree = metered(meterRegistry, tools, connectionTools, befreeTools);
+        this.toolCallbacksWithNotion = metered(meterRegistry, tools, connectionTools, notionTools);
+        this.toolCallbacksWithBefreeAndNotion = metered(meterRegistry, tools, connectionTools, befreeTools, notionTools);
         this.systemTemplate = systemTemplate;
         this.chatClient = agentClient(chatModel, chatMemory, toolChoice);
+    }
+
+    private static Object[] metered(MeterRegistry meterRegistry, Object... beans) {
+        return Arrays.stream(ToolCallbacks.from(beans))
+                .map(callback -> (Object) new MeteredToolCallback(callback, meterRegistry))
+                .toArray();
+    }
+
+    private Object[] toolsFor(boolean withBefree, boolean withNotion) {
+        if (withBefree && withNotion) {
+            return toolCallbacksWithBefreeAndNotion;
+        }
+        if (withBefree) {
+            return toolCallbacksWithBefree;
+        }
+        return withNotion ? toolCallbacksWithNotion : toolCallbacks;
     }
 
     /**
@@ -154,7 +177,8 @@ public class AiAgentService {
      * {@code @Tool} method of {@link Tools} and {@link ConnectionTools}; {@code AgentToolCountTest}
      * fails when this number goes stale) the likely pick for an ambiguous message is a read, but it is the model's
      * choice, not ours. Enable it deliberately and watch what the agent reaches for. An account
-     * that has beFree switched on is given the three tools of {@link BefreeTools} on top of those.
+     * that has beFree switched on is given the three tools of {@link BefreeTools} on top of those,
+     * and one that has Notion switched on the three tools of {@link NotionTools}.
      *
      * <p>Set on this client only. The other AI features share the same model and send no
      * tools, and an OpenAI-compatible endpoint may refuse {@code tool_choice} without them.
@@ -369,16 +393,18 @@ public class AiAgentService {
                 .param("memorySubjects", orNone(secondBrainNotes.subjectsForChat(user.getId())))
                 // What is connected outside Beyou and how far the person lets it go. Read on
                 // every turn: they change it on the page and expect the next message to know.
-                // The beFree lines follow for the accounts that are shown it, and nothing for the rest.
-                .param("connectedApps", connections.describeForPrompt(user.getId()) + befree.describeForPrompt(user))
+                // The beFree and Notion lines follow for the accounts that are shown them, and
+                // nothing for the rest.
+                .param("connectedApps", connections.describeForPrompt(user.getId()) + befree.describeForPrompt(user)
+                        + notion.describeForPrompt(user))
                 .param("currentPage", orNone(currentPage))
                 .param("focusItem", orNone(selectedItemGroupId == null ? null : selectedItemGroupId.toString()))
                 .param("today", promptNow(user)))
             .user(userInput)
             .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, chat.getId().toString()))
-            // beFree's tools ride only on the turns of an account that connected it and left it
-            // on. Nobody else's model is told they exist.
-            .tools(befree.usableBy(user) ? toolCallbacksWithBefree : toolCallbacks)
+            // The tools of beFree and of Notion ride only on the turns of an account that
+            // connected the app and left it on. Nobody else's model is told they exist.
+            .tools(toolsFor(befree.usableBy(user), notion.usableBy(user)))
             .toolContext(toolContext);
     }
 

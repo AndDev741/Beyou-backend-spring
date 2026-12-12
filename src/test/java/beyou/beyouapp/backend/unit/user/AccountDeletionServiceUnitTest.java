@@ -54,6 +54,7 @@ class AccountDeletionServiceUnitTest {
     @Mock beyou.beyouapp.backend.user.apple.AppleTokenRevocation appleTokenRevocation;
     @Mock beyou.beyouapp.backend.domain.connections.GoogleConnectionService googleConnections;
     @Mock beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService befreeConnections;
+    @Mock beyou.beyouapp.backend.domain.connections.notion.NotionConnectionService notionConnections;
 
     /** The real encoder: what is stored must not be the code itself. */
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
@@ -178,6 +179,20 @@ class AccountDeletionServiceUnitTest {
 
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(befreeConnections, userService);
         order.verify(befreeConnections).revokeAfterCommit(user);
+        order.verify(userService).deleteUser(user);
+    }
+
+    /** And for Notion, whose list of connections would keep showing Beyou otherwise. */
+    @Test
+    void theNotionConnectionIsQueuedForRevocationBeforeTheAccountIsDeleted() {
+        AccountDeletionCode code = storedCode("123456", Instant.now().plusSeconds(900), 0, null);
+        when(codeRepository.findTopByUserIdOrderByCreatedAtDesc(user.getId())).thenReturn(Optional.of(code));
+        when(userService.deleteUser(user)).thenReturn(ResponseEntity.ok(Map.of("success", "User deleted successfully")));
+
+        service.confirm(user, "123456");
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(notionConnections, userService);
+        order.verify(notionConnections).revokeAfterCommit(user);
         order.verify(userService).deleteUser(user);
     }
 
