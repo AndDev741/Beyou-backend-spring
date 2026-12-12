@@ -48,7 +48,7 @@ public final class UserOwnedRows {
             "second_brain_sources", "second_brain_facts", "second_brain_questions", "second_brain_insights",
             "second_brain_notes", "second_brain_weekly_reviews", "notebook_book_highlights",
             "connected_accounts", "connection_tickets", "agent_approvals", "agent_proactive",
-            "befree_connections", "notion_connections");
+            "befree_connections", "notion_connections", "push_devices");
 
     /** The Monday of the seeded weekly review. */
     public static final LocalDate WEEKLY_REVIEW_WEEK = LocalDate.of(2026, 11, 23);
@@ -307,6 +307,10 @@ public final class UserOwnedRows {
                 + "refresh_token_enc, needs_reconnect, connected_at, created_at, updated_at) "
                 + "VALUES (?, 'client_seeded', 'READ', true, 'Seeded workspace', 'v1:not-a-real-token', false, ?, ?, ?) "
                 + "ON CONFLICT DO NOTHING", userId, now, now, now);
+        // A phone that asked for the assistant's notifications.
+        jdbc.update("INSERT INTO push_devices (id, user_id, token, platform, created_at, last_seen_at) "
+                + "VALUES (?, ?, ?, 'ANDROID', ?, ?)", UUID.randomUUID(), userId, "seeded-" + UUID.randomUUID(),
+                now, now);
 
         return new Seeded(topicId, pageId, sectionNodeId, pageNodeId, cardId, itemGroupId, day);
     }

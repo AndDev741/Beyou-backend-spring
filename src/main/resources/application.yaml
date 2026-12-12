@@ -319,6 +319,25 @@ agent:
     # The person's local hour. An hour before the Second Brain coach pass.
     local-hour: ${AGENT_PASS_LOCAL_HOUR:7}
 
+# Phone notifications for the assistant: the note its own check wrote, and proposals that
+# wait for a yes. Sent through Firebase Cloud Messaging to the phones that registered.
+push:
+  fcm:
+    # The service account document from the Firebase console (Project settings, Service
+    # accounts, Generate new private key), as the JSON itself or as its Base64. Empty, the
+    # default: nothing is ever sent and the phone is told there is no push here.
+    service-account: ${FCM_SERVICE_ACCOUNT_JSON:}
+  reminder:
+    # A kill switch for the timer that reminds of waiting proposals. The note still notifies.
+    enabled: ${PUSH_REMINDER_ENABLED:true}
+    # How long a proposal waits before a phone is told. Answering in the chat comes first.
+    after-minutes: ${PUSH_REMINDER_AFTER_MINUTES:15}
+    # The pause between two notifications about proposals to one account.
+    cool-down-minutes: ${PUSH_REMINDER_COOL_DOWN_MINUTES:180}
+  # true swaps Firebase for an in-memory stand-in (FakePushSender). Set in the e2e and test
+  # profiles only. The server refuses to start with it under the prod profile.
+  fake: ${PUSH_FAKE:false}
+
 rate-limit:
   enabled: true
 

@@ -212,3 +212,12 @@ connections:
 agent:
   pass:
     enabled: false
+
+# The in-memory Firebase. The timer is off and a proposal counts as waiting at once, so a
+# spec can queue one and run the reminder through POST /e2e/push/remind.
+push:
+  fake: true
+  reminder:
+    enabled: false
+    after-minutes: 0
+    cool-down-minutes: 0

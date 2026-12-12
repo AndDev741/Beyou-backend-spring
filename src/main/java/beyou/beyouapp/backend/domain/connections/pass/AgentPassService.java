@@ -42,6 +42,7 @@ import beyou.beyouapp.backend.domain.connections.approval.ApprovalOrigin;
 import beyou.beyouapp.backend.domain.connections.approval.ApprovalService;
 import beyou.beyouapp.backend.domain.connections.google.GoogleApi;
 import beyou.beyouapp.backend.exceptions.BusinessException;
+import beyou.beyouapp.backend.notification.push.PushService;
 import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserLanguage;
 import lombok.RequiredArgsConstructor;
@@ -107,6 +108,7 @@ public class AgentPassService {
     private final ChatService chatService;
     private final AgentMessageService messages;
     private final ChatMemory chatMemory;
+    private final PushService push;
     private final Set<UUID> running = ConcurrentHashMap.newKeySet();
     private Clock clock = Clock.systemUTC();
 
@@ -217,10 +219,12 @@ public class AgentPassService {
         List<AgentSegment> segments = new ArrayList<>();
         segments.add(AgentSegment.text(message));
         List<String> queuedTitles = new ArrayList<>();
+        List<UUID> queuedIds = new ArrayList<>();
         for (QueuedProposal queued : queue(user, payload.proposals(), mail, calendarLevel, gmailLevel, chatId)) {
             segments.add(AgentSegment.tool(queued.tool(), null, List.of("approvals"), null, null, null,
                     queued.approval().id()));
             queuedTitles.add(queued.approval().title());
+            queuedIds.add(queued.approval().id());
         }
         messages.recordAssistantNote(chatId, segments);
         // The model's own window of this conversation, so a reply typed there has the note in
@@ -234,6 +238,10 @@ public class AgentPassService {
         chatService.touch(chatId, user.getId());
         remember(state, user, now, manual, mailRead, true, chatId);
         log.info("The pass wrote a note for user {} with {} proposals", userId, queuedTitles.size());
+        if (!manual) {
+            // A run the person started has them looking at the app already. Never throws.
+            push.noteWritten(user, chatId, queuedIds);
+        }
         return Outcome.POSTED;
     }
 

@@ -172,3 +172,9 @@ connections:
 agent:
   pass:
     enabled: false
+
+# No test reaches Firebase. The timer is off: the tests call PushService.remind themselves.
+push:
+  fake: true
+  reminder:
+    enabled: false

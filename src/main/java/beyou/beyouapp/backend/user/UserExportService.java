@@ -11,6 +11,7 @@ import beyou.beyouapp.backend.domain.checkday.EntityCheckDayRepository;
 import beyou.beyouapp.backend.domain.connections.ConnectedAccountRepository;
 import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
 import beyou.beyouapp.backend.domain.connections.notion.NotionConnectionService;
+import beyou.beyouapp.backend.notification.push.PushService;
 import beyou.beyouapp.backend.domain.connections.approval.ApprovalService;
 import beyou.beyouapp.backend.domain.connections.pass.AgentHomeService;
 import beyou.beyouapp.backend.domain.common.CheckProgress;
@@ -128,6 +129,7 @@ public class UserExportService {
     private final ConnectedAccountRepository connectedAccountRepository;
     private final BefreeConnectionService befreeConnectionService;
     private final NotionConnectionService notionConnectionService;
+    private final PushService pushService;
     private final ApprovalService approvalService;
     private final AgentHomeService agentHomeService;
     private final SecondBrainFactRepository secondBrainFactRepository;
@@ -378,6 +380,10 @@ public class UserExportService {
         // The assistant's own check of new mail and the calendar: whether it is on and when
         // it last ran. What it wrote is in agentChats, in the conversation it writes into.
         export.put("assistantOwnCheck", agentHomeService.exportForUser(userId));
+
+        // The phones that asked for the assistant's notifications. The token that reaches a
+        // phone is left out: it is a way to send to it and says nothing about the person.
+        export.put("pushDevices", pushService.exportForUser(userId));
 
         // Say out loud what a reader will not find here, so the file can be trusted
         // as a whole rather than spot-checked. Deletion takes these too.

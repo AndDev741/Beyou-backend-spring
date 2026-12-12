@@ -153,6 +153,7 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
             entry("notion_connections", "connectedApps"),
             entry("agent_approvals", "assistantProposals"),
             entry("agent_proactive", "assistantOwnCheck"),
+            entry("push_devices", "pushDevices"),
             entry("connection_tickets", "notIncluded.credentials"),
             entry("notebook_study_outputs", "notebook.studyOutputs"),
             entry("notebook_chat_messages", "notebook.studyChats"),
