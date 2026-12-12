@@ -162,6 +162,9 @@ ai:
 connections:
   google:
     fake: true
+  # No test can reach a real beFree. Administrators only, as in production.
+  befree:
+    fake: true
 
 agent:
   pass:

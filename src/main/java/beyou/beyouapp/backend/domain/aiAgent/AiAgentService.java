@@ -45,6 +45,7 @@ import beyou.beyouapp.backend.domain.aiAgent.llm.LlmErrors;
 import beyou.beyouapp.backend.domain.aiAgent.dto.AgentEvent;
 import beyou.beyouapp.backend.domain.common.UserDateResolver;
 import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
+import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
 import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserLanguage;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -89,7 +90,10 @@ public class AiAgentService {
     private final SecondBrainNotes secondBrainNotes;
     private final SecondBrainService secondBrainService;
     private final GoogleConnectionService connections;
+    private final BefreeConnectionService befree;
     private final Object[] toolCallbacks;
+    /** The same, plus the three beFree tools: for the turns of an account that has beFree switched on. */
+    private final Object[] toolCallbacksWithBefree;
     private final Resource systemTemplate;
 
     // emitter.send() is BLOCKING: a stalled client applies TCP backpressure and
@@ -116,7 +120,9 @@ public class AiAgentService {
             SecondBrainService secondBrainService,
             Tools tools,
             ConnectionTools connectionTools,
+            BefreeTools befreeTools,
             GoogleConnectionService connections,
+            BefreeConnectionService befree,
             MeterRegistry meterRegistry,
             @Value("classpath:/prompts/aiAgent.st") Resource systemTemplate,
             @Value("${ai.agent.tool-choice:}") String toolChoice) {
@@ -126,7 +132,11 @@ public class AiAgentService {
         this.secondBrainNotes = secondBrainNotes;
         this.secondBrainService = secondBrainService;
         this.connections = connections;
+        this.befree = befree;
         this.toolCallbacks = Arrays.stream(ToolCallbacks.from(tools, connectionTools))
+                .map(callback -> (Object) new MeteredToolCallback(callback, meterRegistry))
+                .toArray();
+        this.toolCallbacksWithBefree = Arrays.stream(ToolCallbacks.from(tools, connectionTools, befreeTools))
                 .map(callback -> (Object) new MeteredToolCallback(callback, meterRegistry))
                 .toArray();
         this.systemTemplate = systemTemplate;
@@ -143,7 +153,8 @@ public class AiAgentService {
      * including "thanks", and the model picks which tool. With 93 registered tools (every
      * {@code @Tool} method of {@link Tools} and {@link ConnectionTools}; {@code AgentToolCountTest}
      * fails when this number goes stale) the likely pick for an ambiguous message is a read, but it is the model's
-     * choice, not ours. Enable it deliberately and watch what the agent reaches for.
+     * choice, not ours. Enable it deliberately and watch what the agent reaches for. An account
+     * that has beFree switched on is given the three tools of {@link BefreeTools} on top of those.
      *
      * <p>Set on this client only. The other AI features share the same model and send no
      * tools, and an OpenAI-compatible endpoint may refuse {@code tool_choice} without them.
@@ -358,13 +369,16 @@ public class AiAgentService {
                 .param("memorySubjects", orNone(secondBrainNotes.subjectsForChat(user.getId())))
                 // What is connected outside Beyou and how far the person lets it go. Read on
                 // every turn: they change it on the page and expect the next message to know.
-                .param("connectedApps", connections.describeForPrompt(user.getId()))
+                // The beFree lines follow for the accounts that are shown it, and nothing for the rest.
+                .param("connectedApps", connections.describeForPrompt(user.getId()) + befree.describeForPrompt(user))
                 .param("currentPage", orNone(currentPage))
                 .param("focusItem", orNone(selectedItemGroupId == null ? null : selectedItemGroupId.toString()))
                 .param("today", promptNow(user)))
             .user(userInput)
             .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, chat.getId().toString()))
-            .tools(toolCallbacks)
+            // beFree's tools ride only on the turns of an account that connected it and left it
+            // on. Nobody else's model is told they exist.
+            .tools(befree.usableBy(user) ? toolCallbacksWithBefree : toolCallbacks)
             .toolContext(toolContext);
     }
 

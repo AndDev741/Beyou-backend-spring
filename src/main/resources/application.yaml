@@ -281,6 +281,20 @@ connections:
   # rotating TOKEN_SECRET makes everybody connect Google again. Generate one with
   # `openssl rand -base64 32`. Setting or changing it later has the same effect, once.
   token-key: ${CONNECTIONS_TOKEN_KEY:}
+  # beFree, the owner's finance ledger, as a connected app for an administrator's account.
+  befree:
+    # Where beFree is, e.g. https://befree.example.com. Unset: the feature does not exist, the
+    # clients are told nothing about it and the assistant gets no beFree tool. beFree has to
+    # list this server's FRONTEND_URL among the addresses it sends sign-in codes to
+    # (BEFREE_OAUTH_ALLOWED_REDIRECT_URIS on its side), exactly as it is written here.
+    url: ${BEFREE_URL:}
+    # Only an account with the ADMIN role is shown beFree. The end-to-end stack turns this
+    # off, since nothing there can make an administrator. Leave it on anywhere real: beFree
+    # is one person's ledger.
+    admins-only: ${CONNECTIONS_BEFREE_ADMINS_ONLY:true}
+    # true swaps beFree for an in-memory stand-in (FakeBefreeApi). Set in the e2e and test
+    # profiles only. The server refuses to start with it under the prod profile.
+    fake: ${CONNECTIONS_BEFREE_FAKE:false}
 
 # The assistant's own pass: once a day, for an account that switched it on, it reads new mail
 # and the next three days of Google Calendar and writes a note only when something deserves it.

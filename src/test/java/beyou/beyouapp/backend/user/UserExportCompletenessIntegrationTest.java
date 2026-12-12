@@ -149,6 +149,7 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
             entry("notebook_sources", "notebook.sources"),
             entry("notebook_book_highlights", "notebook.bookHighlights"),
             entry("connected_accounts", "connectedApps"),
+            entry("befree_connections", "connectedApps"),
             entry("agent_approvals", "assistantProposals"),
             entry("agent_proactive", "assistantOwnCheck"),
             entry("connection_tickets", "notIncluded.credentials"),

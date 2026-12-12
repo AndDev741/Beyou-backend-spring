@@ -25,6 +25,8 @@ import beyou.beyouapp.backend.domain.common.UserDateResolver;
 import beyou.beyouapp.backend.domain.connections.ConnectionLevel;
 import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
 import beyou.beyouapp.backend.domain.connections.GoogleSource;
+import beyou.beyouapp.backend.domain.connections.befree.BefreeApi;
+import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
 import beyou.beyouapp.backend.domain.connections.google.GoogleApi;
 import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.ErrorKey;
@@ -39,8 +41,8 @@ import tools.jackson.databind.ObjectMapper;
  * <p>A proposal is written by a tool call or by the assistant's own pass and never blocks
  * either: the queue methods store a row and return. The action runs here, in
  * {@link #approve}, and only here. That is the one place where Beyou writes to somebody's
- * Google Calendar or sends mail in their name, and it is reached by a signed-in request and by
- * nothing a model can call.
+ * Google Calendar, sends mail in their name or changes their beFree ledger, and it is reached
+ * by a signed-in request and by nothing a model can call.
  *
  * <p><b>Once.</b> Approve first claims the row (a conditional update), then acts, then closes
  * it. Two taps, two devices or a retried request claim once. When the server stops between the
@@ -48,11 +50,11 @@ import tools.jackson.databind.ObjectMapper;
  * next read instead of running again: a second copy of an email is worse than a missing one.
  *
  * <p><b>Nothing done, nothing closed.</b> When the action could not even start (the account
- * was disconnected, the level was lowered, the API is switched off at Google) the claim is
- * given back and the proposal stays pending with the reason on it, so fixing the cause and
- * tapping again is enough.
+ * was disconnected, the level was lowered, the API is switched off at Google, beFree's server
+ * could not be reached) the claim is given back and the proposal stays pending with the reason
+ * on it, so fixing the cause and tapping again is enough.
  *
- * <p>No transaction spans a call to Google. Every repository call is its own.
+ * <p>No transaction spans a call to Google or beFree. Every repository call is its own.
  */
 @Service
 @Slf4j
@@ -60,6 +62,8 @@ public class ApprovalService {
 
     /** A mail nobody answered about in a week is no longer the reply that was proposed. */
     static final Duration MAIL_TTL = Duration.ofDays(7);
+    /** A change to the ledger nobody answered about in a week was proposed for a week that is over. */
+    static final Duration BEFREE_TTL = Duration.ofDays(7);
     /** How far back the "recent" list looks. */
     static final Duration RECENT = Duration.ofDays(7);
     static final int RECENT_MAX = 20;
@@ -73,10 +77,13 @@ public class ApprovalService {
     static final int MAIL_BODY_MAX = 5000;
     static final int MAIL_RECIPIENTS_MAX = 5;
     static final int NOTE_MAX = 1000;
+    /** The arguments of a proposed beFree call, as JSON. A transaction is a few dozen characters. */
+    static final int BEFREE_ARGUMENTS_MAX = 4000;
 
-    /** Errors after which nothing was done at Google, so the proposal can wait and be tried again. */
+    /** Errors after which nothing was done outside Beyou, so the proposal can wait and be tried again. */
     private static final Set<ErrorKey> NOTHING_DONE = Set.of(
-            ErrorKey.CONNECTION_NOT_CONNECTED, ErrorKey.CONNECTION_CONSENT_NEEDED, ErrorKey.GOOGLE_API_DISABLED);
+            ErrorKey.CONNECTION_NOT_CONNECTED, ErrorKey.CONNECTION_CONSENT_NEEDED, ErrorKey.GOOGLE_API_DISABLED,
+            ErrorKey.BEFREE_UNREACHABLE);
 
     private static final Pattern ADDRESS = Pattern.compile("^[^\\s@<>,;\"]{1,64}@[^\\s@<>,;\"]{1,255}\\.[^\\s@<>,;\"]{2,63}$");
     private static final Pattern MESSAGE_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
@@ -86,15 +93,17 @@ public class ApprovalService {
     private final AgentApprovalRepository approvals;
     private final GoogleConnectionService connections;
     private final GoogleApi google;
+    private final BefreeConnectionService befree;
     private final CalendarService calendarService;
     private final ObjectMapper mapper;
     private Clock clock = Clock.systemUTC();
 
     public ApprovalService(AgentApprovalRepository approvals, GoogleConnectionService connections,
-            GoogleApi google, CalendarService calendarService, ObjectMapper mapper) {
+            GoogleApi google, BefreeConnectionService befree, CalendarService calendarService, ObjectMapper mapper) {
         this.approvals = approvals;
         this.connections = connections;
         this.google = google;
+        this.befree = befree;
         this.calendarService = calendarService;
         this.mapper = mapper;
     }
@@ -211,6 +220,37 @@ public class ApprovalService {
                 date.plusDays(1).atStartOfDay(UserDateResolver.zoneOf(user)).toInstant());
     }
 
+    /**
+     * One call to a tool of beFree that changes the ledger.
+     *
+     * @param summary what the change is in the person's words, shown as the card's title:
+     *                "Record lunch: 12.50 EUR"
+     * @throws IllegalArgumentException when beFree has no such tool, the tool only reads, or the
+     *                                  summary is missing, with a message the model can act on
+     * @throws BusinessException        {@code CONNECTION_NOT_CONNECTED}, {@code CONNECTION_CONSENT_NEEDED}
+     *                                  below "read and act", {@code BEFREE_UNREACHABLE},
+     *                                  {@code BEFREE_REQUEST_FAILED}, {@code APPROVAL_LIMIT_REACHED}
+     */
+    public Queued queueBefree(User user, String tool, Map<String, Object> arguments, String summary,
+            String reason, ApprovalOrigin origin, UUID chatId) {
+        // Asked of beFree itself: the tool exists and is one that changes the ledger. A read
+        // has nothing to approve, and a name the model made up would fail a week later.
+        BefreeApi.ToolInfo info = befree.changingTool(user, tool);
+        String cleanSummary = required(summary, "summary", AgentApproval.TITLE_MAX);
+        Map<String, Object> given = arguments == null ? Map.of() : arguments;
+        if (mapper.writeValueAsString(given).length() > BEFREE_ARGUMENTS_MAX) {
+            throw new IllegalArgumentException("The arguments are longer than " + BEFREE_ARGUMENTS_MAX
+                    + " characters. Propose one change at a time");
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("tool", info.name());
+        detail.put("toolTitle", info.title() == null || info.title().isBlank() ? info.name() : info.title());
+        detail.put("summary", cleanSummary);
+        detail.put("arguments", new LinkedHashMap<>(given));
+        return queue(user, ApprovalKind.BEFREE_ACTION, cleanSummary, detail, reason, origin, chatId,
+                clock.instant().plus(BEFREE_TTL));
+    }
+
     private Queued queue(User user, ApprovalKind kind, String title, Map<String, Object> detail, String reason,
             ApprovalOrigin origin, UUID chatId, Instant expiresAt) {
         String json = mapper.writeValueAsString(detail);
@@ -248,6 +288,9 @@ public class ApprovalService {
     public ApprovalsDTO list(UUID userId) {
         Instant now = clock.instant();
         approvals.expire(userId, now, ApprovalStatus.EXPIRED, ApprovalStatus.PENDING);
+        // The beFree ones first, with beFree's error; what is left was meant for Google.
+        approvals.failStuckOfKind(userId, ApprovalKind.BEFREE_ACTION, now.minus(STUCK_AFTER),
+                ErrorKey.BEFREE_REQUEST_FAILED.name(), ApprovalStatus.FAILED, ApprovalStatus.PENDING);
         approvals.failStuck(userId, now.minus(STUCK_AFTER), ErrorKey.GOOGLE_REQUEST_FAILED.name(),
                 ApprovalStatus.FAILED, ApprovalStatus.PENDING);
         approvals.deleteClosedBefore(userId, now.minus(KEEP_CLOSED), ApprovalStatus.PENDING);
@@ -306,7 +349,9 @@ public class ApprovalService {
                 log.warn("A {} proposal of user {} failed: {}", approval.getKind(), user.getId(), e.getErrorKey());
             }
         } catch (RuntimeException e) {
-            approvals.finish(id, ApprovalStatus.FAILED, null, ErrorKey.GOOGLE_REQUEST_FAILED.name(), ApprovalStatus.PENDING);
+            ErrorKey key = approval.getKind() == ApprovalKind.BEFREE_ACTION
+                    ? ErrorKey.BEFREE_REQUEST_FAILED : ErrorKey.GOOGLE_REQUEST_FAILED;
+            approvals.finish(id, ApprovalStatus.FAILED, null, key.name(), ApprovalStatus.PENDING);
             log.error("A {} proposal of user {} failed unexpectedly", approval.getKind(), user.getId(), e);
         }
         return toDto(approvals.findByIdAndUserId(id, user.getId()).orElseThrow());
@@ -326,6 +371,7 @@ public class ApprovalService {
     }
 
     /** @return where the result can be opened, or null */
+    @SuppressWarnings("unchecked")
     private String execute(User user, AgentApproval approval) {
         Map<String, Object> detail = readDetail(approval.getDetail());
         return switch (approval.getKind()) {
@@ -350,6 +396,17 @@ public class ApprovalService {
                 calendarService.create(user, new CalendarTaskRequestDTO((String) detail.get("title"),
                         (String) detail.get("note"), date, time(detail.get("time")), null));
                 yield "/calendar?date=" + date;
+            }
+            case BEFREE_ACTION -> {
+                Object arguments = detail.get("arguments");
+                BefreeApi.ToolResult result = befree.act(user, (String) detail.get("tool"),
+                        arguments instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of());
+                if (result.error()) {
+                    // The ledger itself said no: a category it does not have, an amount it will
+                    // not take. What it said is not shown; it may quote the ledger.
+                    throw new BusinessException(ErrorKey.BEFREE_REQUEST_FAILED, "beFree refused the change");
+                }
+                yield null;
             }
         };
     }

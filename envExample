@@ -195,6 +195,15 @@ CONNECTIONS_GOOGLE_ENABLED=true
 CONNECTIONS_TOKEN_KEY=
 # Never set outside tests: swaps Google for an in-memory stand-in. Prod refuses to start with it.
 # CONNECTIONS_GOOGLE_FAKE=false
+# beFree (a separate finance ledger that speaks MCP) as a connected app for an ADMIN account.
+# Blank: the feature does not exist. Set it to beFree's address and add this server's
+# FRONTEND_URL, exactly as written above, to BEFREE_OAUTH_ALLOWED_REDIRECT_URIS on beFree's
+# side. The assistant then reads the ledger and proposes changes that wait for an approval.
+BEFREE_URL=
+# Only ADMIN accounts are shown beFree. Leave it on anywhere real.
+# CONNECTIONS_BEFREE_ADMINS_ONLY=true
+# Never set outside tests: swaps beFree for an in-memory stand-in. Prod refuses to start with it.
+# CONNECTIONS_BEFREE_FAKE=false
 
 # The assistant's own check. For an account that switched it on, once a day at the local hour
 # below, it reads new mail and the next three days of Google Calendar next to the Beyou routine

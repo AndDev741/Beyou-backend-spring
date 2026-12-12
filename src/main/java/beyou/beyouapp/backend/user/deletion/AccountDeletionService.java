@@ -22,6 +22,7 @@ import beyou.beyouapp.backend.notification.EmailService;
 import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserService;
 import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
+import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
 import beyou.beyouapp.backend.user.apple.AppleTokenRevocation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +56,7 @@ public class AccountDeletionService {
     private final UserService userService;
     private final AppleTokenRevocation appleTokenRevocation;
     private final GoogleConnectionService googleConnections;
+    private final BefreeConnectionService befreeConnections;
 
     @Value("${account-deletion.code-ttl-minutes:15}")
     private long codeTtlMinutes;
@@ -160,6 +162,8 @@ public class AccountDeletionService {
         // The same for a connected Google account: the grant that let the assistant read mail
         // and the calendar ends at Google when the account does.
         googleConnections.revokeAfterCommit(user);
+        // And for beFree, where the grant would otherwise stay listed among the connected apps.
+        befreeConnections.revokeAfterCommit(user);
         return userService.deleteUser(user);
     }
 

@@ -247,4 +247,8 @@ public enum ErrorKey {
     APPROVAL_EXPIRED,
     // Twenty proposals are already waiting for an answer.
     APPROVAL_LIMIT_REACHED,
+    // beFree as a connected app (V51). The server could not be reached at all, so nothing was done.
+    BEFREE_UNREACHABLE,
+    // beFree answered with an error, timed out, or refused the change it was asked to make.
+    BEFREE_REQUEST_FAILED,
 }
