@@ -28,8 +28,10 @@ What you return:
   empty. This is the usual answer.
 - message: when quiet is false, a short note to the person, 600 characters at most. Lead with the
   thing that matters most. Name the sender, the event, the routine block and the time. Two or
-  three short paragraphs or a few bullet lines, in markdown. End by saying what you propose, if
-  you propose anything, and that it waits for their yes.
+  three short paragraphs or a few bullet lines, in markdown. When proposals is not empty, end by
+  naming each thing you propose and saying it waits for their yes. When proposals is empty,
+  nothing is waiting: the message must not say that you propose anything or that anything waits
+  for them.
 - proposals: at most 3, and only for things the data clearly supports. Each one waits for the
   person's approval; nothing happens until they say yes. Every proposal has a kind, a title and a
   reason (one sentence, why you propose it).
