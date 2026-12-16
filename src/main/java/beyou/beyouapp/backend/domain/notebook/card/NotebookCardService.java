@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -109,16 +110,40 @@ public class NotebookCardService {
     }
 
     /**
-     * The cards due today or earlier, oldest first: everywhere, or under one page (the page and
-     * every page below it, through the tree and through its boards).
+     * The cards due today or earlier, oldest first, in one of three queues:
+     *
+     * <ul>
+     *   <li>everywhere, leaving out the cards of archived topics (they stay reviewable from inside
+     *       the topic, through {@code topicId});</li>
+     *   <li>under one page ({@code scopePageId}): the page and every page below it, through the tree
+     *       and through its boards, so a page of another topic linked onto a board comes along;</li>
+     *   <li>one topic's own ({@code topicId}): the cards of the pages that live in that topic and
+     *       nothing else. "Review only this notebook" means not touching the others, and a linked
+     *       page belongs to another topic. This is also how the home counts a topic's cards, so
+     *       the number on the button is the size of the queue it opens.</li>
+     * </ul>
      */
     @Transactional(readOnly = true)
-    public DueCardsResponseDTO due(User user, UUID scopePageId) {
+    public DueCardsResponseDTO due(User user, UUID scopePageId, UUID topicId) {
+        if (scopePageId != null && topicId != null) {
+            throw new BusinessException(ErrorKey.INVALID_REQUEST, "Send scopePageId or topicId, not both");
+        }
         LocalDate today = UserDateResolver.today(user);
         ProgressGraph graph = progressService.graphFor(user.getId());
         List<NotebookCard> due;
-        if (scopePageId == null) {
-            due = cardRepository.findByUserIdAndDueOnLessThanEqualOrderByDueOnAscCreatedAtAsc(user.getId(), today);
+        if (topicId != null) {
+            ownership.topic(user.getId(), topicId);
+            Set<UUID> own = graph.pages().stream()
+                    .filter(p -> topicId.equals(p.rootId()))
+                    .map(NotebookPage::getId)
+                    .collect(Collectors.toSet());
+            due = cardRepository.findByUserIdAndPageIdInAndDueOnLessThanEqualOrderByDueOnAscCreatedAtAsc(
+                    user.getId(), own, today);
+        } else if (scopePageId == null) {
+            due = cardRepository.findByUserIdAndDueOnLessThanEqualOrderByDueOnAscCreatedAtAsc(user.getId(), today)
+                    .stream()
+                    .filter(card -> !inArchivedTopic(graph, card.getPageId()))
+                    .toList();
         } else {
             ownership.page(user.getId(), scopePageId);
             Set<UUID> scope = graph.below(scopePageId);
@@ -189,6 +214,13 @@ public class NotebookCardService {
         }
         var refresh = payroll.isEmpty() ? null : rewards.pay(owner, payroll);
         return new FinishReviewResponseDTO(payable, payroll.total(), streak(user, today), refresh);
+    }
+
+    private static boolean inArchivedTopic(ProgressGraph graph, UUID pageId) {
+        NotebookPage page = graph.page(pageId);
+        if (page == null) return false;
+        NotebookPage topic = page.isTopic() ? page : graph.page(page.getTopicId());
+        return topic != null && topic.archived();
     }
 
     public int streak(User user, LocalDate today) {

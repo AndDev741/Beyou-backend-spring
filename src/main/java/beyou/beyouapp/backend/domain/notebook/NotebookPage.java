@@ -140,6 +140,13 @@ public class NotebookPage {
     @Column(name = "last_opened_at")
     private Instant lastOpenedAt;
 
+    /**
+     * When the topic was archived, or null while it is in use. Only a topic is ever stamped; a
+     * page counts as archived when its topic is. See V54 and NotebookPageService.setArchived.
+     */
+    @Column(name = "archived_at")
+    private Instant archivedAt;
+
     /** The study room's goal for this page, sent with every answer. See V36. */
     @Column(name = "study_goal", length = MAX_STUDY_GOAL_LENGTH)
     private String studyGoal;
@@ -189,5 +196,10 @@ public class NotebookPage {
 
     public boolean isTopic() {
         return kind == NotebookPageKind.TOPIC;
+    }
+
+    /** True for an archived topic. A page inside one answers false: ask its topic. */
+    public boolean archived() {
+        return archivedAt != null;
     }
 }

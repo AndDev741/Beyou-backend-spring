@@ -805,6 +805,17 @@ public class StudyCycleService {
                 throw new BusinessException(ErrorKey.NOTEBOOK_PAGE_NOT_OWNED, "Notebook page does not belong to the user");
             }
         }
+        // An archived topic is put away, and archiving one is refused while a cycle plans it
+        // (NotebookPageService.setArchived); this is the other half, so no cycle can start
+        // planning one afterwards.
+        Set<UUID> roots = new HashSet<>();
+        pages.values().forEach(p -> roots.add(p.rootId()));
+        for (NotebookPage root : pageRepository.findByIdIn(roots)) {
+            if (root.archived()) {
+                throw new BusinessException(ErrorKey.NOTEBOOK_TOPIC_ARCHIVED,
+                        "\"" + root.getTitle() + "\" is archived", Map.of("topicId", root.getId().toString()));
+            }
+        }
 
         HomeTree home = facts(user.getId()).home();
         Map<UUID, List<UUID>> chains = new LinkedHashMap<>();

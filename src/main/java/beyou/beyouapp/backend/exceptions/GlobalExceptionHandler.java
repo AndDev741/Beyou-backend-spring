@@ -94,6 +94,9 @@ public class GlobalExceptionHandler {
             ErrorKey.SECOND_BRAIN_REVIEW_CLOSED,
             ErrorKey.NOTEBOOK_BOOK_QUOTA_REACHED,
             ErrorKey.NOTEBOOK_HIGHLIGHT_LIMIT_REACHED,
+            // Archived topics (V54): the topic is in an active cycle, or a cycle names an archived one.
+            ErrorKey.NOTEBOOK_TOPIC_IN_CYCLE,
+            ErrorKey.NOTEBOOK_TOPIC_ARCHIVED,
             // Outside apps and the approval queue (V50). CONSENT_NEEDED is a conflict between
             // the level asked for and what Google granted; the client resolves it with a trip
             // to the consent screen.

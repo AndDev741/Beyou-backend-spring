@@ -58,10 +58,14 @@ public class NotebookCardController {
         return ResponseEntity.noContent().build();
     }
 
-    /** Today's queue: everywhere, or under {@code scopePageId}. */
+    /**
+     * Today's queue: everywhere (archived topics left out), under {@code scopePageId}, or only the
+     * cards of one topic's own pages with {@code topicId}. At most one of the two.
+     */
     @GetMapping("/cards/due")
-    public ResponseEntity<DueCardsResponseDTO> due(@RequestParam(required = false) UUID scopePageId) {
-        return ResponseEntity.ok(cardService.due(authenticatedUser.getAuthenticatedUser(), scopePageId));
+    public ResponseEntity<DueCardsResponseDTO> due(@RequestParam(required = false) UUID scopePageId,
+                                                   @RequestParam(required = false) UUID topicId) {
+        return ResponseEntity.ok(cardService.due(authenticatedUser.getAuthenticatedUser(), scopePageId, topicId));
     }
 
     @PostMapping("/cards/{cardId}/review")

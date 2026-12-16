@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import beyou.beyouapp.backend.domain.notebook.NotebookPageService;
 import beyou.beyouapp.backend.domain.notebook.dto.AppendRequestDTO;
+import beyou.beyouapp.backend.domain.notebook.dto.ArchiveTopicRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.ContentSavedDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.CreatePageRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.CreateTopicRequestDTO;
@@ -59,6 +60,14 @@ public class NotebookController {
     public ResponseEntity<PageResponseDTO> createTopic(@Valid @RequestBody CreateTopicRequestDTO request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(pageService.createTopic(authenticatedUser.getAuthenticatedUser(), request));
+    }
+
+    /** Archive a topic or bring it back. 204; refused with NOTEBOOK_TOPIC_IN_CYCLE while a cycle plans it. */
+    @PutMapping("/topics/{topicId}/archive")
+    public ResponseEntity<Void> archiveTopic(@PathVariable UUID topicId,
+                                             @Valid @RequestBody ArchiveTopicRequestDTO request) {
+        pageService.setArchived(authenticatedUser.getAuthenticatedUser(), topicId, request.archived());
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/topics/{topicId}/tree")
