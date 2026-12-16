@@ -111,6 +111,43 @@ class StudyCycleServiceIT extends AbstractIntegrationTest {
                 });
     }
 
+    /**
+     * A topic a cycle is planning cannot be archived, even when the subject is a page inside it:
+     * the cycle would keep handing out blocks for something put away. Archiving the cycle frees it.
+     */
+    @Test
+    void aTopicAnActiveCycleIsPlanningCannotBeArchived() {
+        UUID topic = topic("Software Engineer");
+        UUID area = page(topic, "Engenharia de Sistemas");
+        StudyCycleDTO cycle = cycleService.create(user, config("Semestre", BlockMode.TIME, 90, 60, topic(area)));
+
+        assertThatThrownBy(() -> pageService.setArchived(user, topic, true))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorKey()).isEqualTo(ErrorKey.NOTEBOOK_TOPIC_IN_CYCLE);
+                    assertThat(e.getDetails()).containsEntry("cycleName", "Semestre")
+                            .containsEntry("cycleId", cycle.id().toString());
+                });
+
+        cycleService.archive(user, cycle.id());
+        pageService.setArchived(user, topic, true);
+
+        assertThat(pageService.home(user).archived()).extracting(a -> a.id()).containsExactly(topic);
+    }
+
+    /** The other half: no cycle can start planning an archived topic, or a page inside one. */
+    @Test
+    void anArchivedTopicCannotBecomeACyclesSubject() {
+        UUID topic = topic("Old course");
+        UUID lesson = page(topic, "Lesson one");
+        pageService.setArchived(user, topic, true);
+
+        assertThatThrownBy(() -> cycleService.create(user, config("Semestre", BlockMode.TIME, 90, 60, topic(lesson))))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorKey()).isEqualTo(ErrorKey.NOTEBOOK_TOPIC_ARCHIVED);
+                    assertThat(e.getDetails()).containsEntry("topicId", topic.toString());
+                });
+    }
+
     /** Archiving a cycle frees its topics for another one. */
     @Test
     void archivingFreesTheTopics() {

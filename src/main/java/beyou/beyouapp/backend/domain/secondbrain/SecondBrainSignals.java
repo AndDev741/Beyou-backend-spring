@@ -572,8 +572,10 @@ public class SecondBrainSignals {
     private void appendNotebook(StringBuilder sb, UUID userId) {
         sb.append("NOTEBOOK (study topics, titles and progress only)\n");
         ProgressGraph graph = notebookProgressService.graphFor(userId);
+        // An archived topic is put away: it is not what the person is working on (V54).
         List<NotebookPage> topics = graph.pages().stream()
                 .filter(NotebookPage::isTopic)
+                .filter(t -> !t.archived())
                 .sorted(Comparator.comparing(NotebookPage::getUpdatedAt).reversed())
                 .limit(MAX_TOPICS)
                 .toList();

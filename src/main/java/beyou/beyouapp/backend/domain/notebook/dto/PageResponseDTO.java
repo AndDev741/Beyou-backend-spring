@@ -18,6 +18,7 @@ import beyou.beyouapp.backend.domain.notebook.NotebookStatus;
  * @param cardsDue      cards on this page due today or earlier, in the owner's day
  * @param sourcesCount  sources this page can read: its own plus every ancestor's
  * @param contentRevision the document's revision; the editor sends it back with its next save
+ * @param topicArchivedAt when the page's topic was archived, or null while it is in use
  */
 public record PageResponseDTO(
         UUID id,
@@ -41,5 +42,6 @@ public record PageResponseDTO(
         int cardsDue,
         int sourcesCount,
         Instant updatedAt,
-        long contentRevision) {
+        long contentRevision,
+        Instant topicArchivedAt) {
 }

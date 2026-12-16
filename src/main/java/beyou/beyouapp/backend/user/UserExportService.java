@@ -755,6 +755,7 @@ public class UserExportService {
             // The study room's setup, which the person wrote or chose.
             map.put("studyGoal", p.getStudyGoal());
             map.put("studyScope", p.getStudyScope());
+            map.put("archivedAt", p.getArchivedAt());
             map.put("updatedAt", p.getUpdatedAt());
             return map;
         }).toList());

@@ -159,6 +159,11 @@ public enum ErrorKey {
     NOTEBOOK_PAGE_NOT_OWNED,
     // The id named a page where only a topic (a root) makes sense, or the other way round.
     NOTEBOOK_TOPIC_REQUIRED,
+    // Archiving a topic an active study cycle plans (the topic or a page inside it is a subject).
+    // Details name the cycle; the person takes the topic out of it, or archives the cycle, first.
+    NOTEBOOK_TOPIC_IN_CYCLE,
+    // A page of an archived topic named as a study cycle's subject.
+    NOTEBOOK_TOPIC_ARCHIVED,
     // Putting the page on this board would make it reachable from itself.
     NOTEBOOK_BOARD_CYCLE,
     NOTEBOOK_NODE_NOT_FOUND,
