@@ -4,11 +4,19 @@ import beyou.beyouapp.backend.exceptions.security.JwtNotFoundException;
 import beyou.beyouapp.backend.exceptions.security.RefreshTokenDontMatchRaw;
 import beyou.beyouapp.backend.exceptions.security.RefreshTokenExpiredException;
 import beyou.beyouapp.backend.exceptions.security.RefreshTokenNotFoundException;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.MethodParameter;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.validation.BeanPropertyBindingResult;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
@@ -232,5 +240,31 @@ class GlobalExceptionHandlerTest {
         assertEquals(ErrorKey.DATA_CONFLICT.name(), response.getBody().errorKey());
         assertFalse(response.getBody().message().toLowerCase().contains("checked"));
         assertNull(response.getBody().details());
+    }
+
+    /** The rejected value is the person's own text, so the log names the field and not the value. */
+    @Test
+    void handleMethodArgumentNotValid_logsTheFieldAndNeverTheValue() throws Exception {
+        BeanPropertyBindingResult result = new BeanPropertyBindingResult(new Object(), "request");
+        result.addError(new FieldError("request", "description", "my private text", false, null, null,
+                "size must be between 0 and 600"));
+        MethodParameter parameter = new MethodParameter(String.class.getMethod("concat", String.class), 0);
+        Logger logger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ResponseEntity<ApiErrorResponse> response = handler.handleMethodArgumentNotValidException(
+                    new MethodArgumentNotValidException(parameter, result));
+
+            assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+            assertEquals(1, appender.list.size());
+            String line = appender.list.get(0).getFormattedMessage();
+            assertTrue(line.contains("concat"), line);
+            assertTrue(line.contains("description=size must be between 0 and 600"), line);
+            assertFalse(line.contains("my private text"), line);
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 }

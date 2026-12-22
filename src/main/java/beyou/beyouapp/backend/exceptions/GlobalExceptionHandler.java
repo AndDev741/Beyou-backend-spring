@@ -142,8 +142,18 @@ public class GlobalExceptionHandler {
             errors.put(error.getField(), error.getDefaultMessage());
         }
 
+        logRejectedFields(ex.getParameter().getExecutable().getName(), errors);
         ApiErrorResponse response = new ApiErrorResponse(ErrorKey.INVALID_REQUEST.name(), "Validation failed", errors);
         return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+    }
+
+    /**
+     * A rejected request never reaches a controller, so the logging aspects stay silent and this
+     * line is the only trace of it. Field names and the rule's message only: the rejected value
+     * is the person's own text and must not reach the logs.
+     */
+    private static void logRejectedFields(String where, Map<String, String> errors) {
+        log.warn("[VALIDATION] {} rejected: {}", where, errors);
     }
 
     @ExceptionHandler(HttpClientErrorException.class)
@@ -239,6 +249,7 @@ public class GlobalExceptionHandler {
         for (ConstraintViolation<?> violation : ex.getConstraintViolations()) {
             errors.put(lastPathNode(violation.getPropertyPath()), violation.getMessage());
         }
+        logRejectedFields("request parameters", errors);
 
         ApiErrorResponse response = new ApiErrorResponse(ErrorKey.INVALID_REQUEST.name(),
                 "Validation failed", errors.isEmpty() ? null : errors);
@@ -254,6 +265,7 @@ public class GlobalExceptionHandler {
             result.getResolvableErrors().forEach(error ->
                     errors.put(name != null ? name : "request", error.getDefaultMessage()));
         }
+        logRejectedFields(ex.getMethod().getName(), errors);
 
         ApiErrorResponse response = new ApiErrorResponse(ErrorKey.INVALID_REQUEST.name(),
                 "Validation failed", errors.isEmpty() ? null : errors);

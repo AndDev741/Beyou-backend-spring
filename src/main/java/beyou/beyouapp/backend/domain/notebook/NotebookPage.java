@@ -64,7 +64,11 @@ import lombok.ToString;
 public class NotebookPage {
 
     public static final int MAX_TITLE_LENGTH = 255;
-    public static final int MAX_DESCRIPTION_LENGTH = 512;
+    /**
+     * Also the limit of a roadmap draft's "why", which becomes the description when the topic is
+     * created. Keep the two on this constant, or a draft can be written that cannot be created.
+     */
+    public static final int MAX_DESCRIPTION_LENGTH = 600;
     public static final int MAX_ICON_LENGTH = 64;
     public static final int MAX_STUDY_GOAL_LENGTH = 300;
 

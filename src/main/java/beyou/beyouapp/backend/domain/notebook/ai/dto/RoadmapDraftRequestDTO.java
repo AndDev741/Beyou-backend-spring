@@ -3,6 +3,7 @@ package beyou.beyouapp.backend.domain.notebook.ai.dto;
 import java.util.List;
 import java.util.UUID;
 
+import beyou.beyouapp.backend.domain.notebook.NotebookPage;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -18,7 +19,7 @@ import jakarta.validation.constraints.Size;
  */
 public record RoadmapDraftRequestDTO(
         @NotBlank @Size(max = 255) String title,
-        @Size(max = 600) String why,
+        @Size(max = NotebookPage.MAX_DESCRIPTION_LENGTH) String why,
         StudyLevel level,
         @Min(1) @Max(80) Integer hoursPerWeek,
         UUID goalId,
