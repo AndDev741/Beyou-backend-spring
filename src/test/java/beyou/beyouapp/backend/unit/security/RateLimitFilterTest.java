@@ -107,6 +107,32 @@ class RateLimitFilterTest {
         assertEquals(429, sixth.getStatus(), "/auth/apple/mobile is not in the auth bucket");
     }
 
+    // Claude and ChatGPT trade tokens from their own servers, so one address stands for many people.
+    // In the sign-in bucket the sixth of them would be turned away, and so would a person signing in.
+    @Test
+    void shouldGiveAgentsTradingTokensABucketOfTheirOwn() throws Exception {
+        for (int i = 0; i < 60; i++) {
+            assertEquals(200, callFilterFrom("POST", "/oauth/token", "10.0.0.9").getStatus());
+        }
+        assertEquals(429, callFilterFrom("POST", "/oauth/register", "10.0.0.9").getStatus());
+        assertEquals(200, callFilterFrom("POST", "/auth/login", "10.0.0.9").getStatus());
+    }
+
+    // Every MCP message is a POST, reads included. Under the write bucket an agent would run out
+    // while still looking around, and take the person's own writes with it.
+    @Test
+    void shouldCountAgentMessagesPerAccountAndApartFromWrites() throws Exception {
+        User user = new User();
+        user.setId(UUID.randomUUID());
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(user, null, List.of()));
+        for (int i = 0; i < RateLimitConfig.MCP_MESSAGES_PER_MINUTE; i++) {
+            assertEquals(200, callFilterFrom("POST", "/mcp", "10.0.0.10").getStatus());
+        }
+        assertEquals(429, callFilterFrom("POST", "/mcp", "10.0.0.11").getStatus());
+        assertEquals(200, callFilterFrom("POST", "/habit", "10.0.0.10").getStatus());
+    }
+
     // One bucket for every sign-in door, so switching from the password form to a federated
     // button cannot hand the same address a second allowance.
     @Test

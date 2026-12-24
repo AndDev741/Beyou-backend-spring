@@ -184,6 +184,21 @@ public class RateLimitFilter extends OncePerRequestFilter {
             String ip = getClientIp(request);
             bucketKey = "unsubscribe:" + ip;
             bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createAuthBucket());
+        } else if ("POST".equals(method) && path.startsWith("/oauth/")) {
+            // An agent registering or trading tokens: anonymous, so per address. Not the sign-in
+            // bucket, whose five attempts a hosted agent would use up for everybody behind it.
+            bucketKey = "agent-oauth:" + getClientIp(request);
+            bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createAgentOAuthBucket());
+        } else if ("POST".equals(method) && path.equals("/mcp")) {
+            // Outside agents. Every message is a POST, reads and the protocol's own included, so
+            // the write bucket would turn an agent away while it is still looking around.
+            String userId = getUserIdFromRequest(request);
+            if (userId == null) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+            bucketKey = "mcp:" + userId;
+            bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createMcpBucket());
         } else if ("POST".equals(method) && isAgentLlmPath(path)) {
             String userId = getUserIdFromRequest(request);
             if (userId == null) {

@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.ErrorKey;
+import beyou.beyouapp.backend.mcp.oauth.McpOAuthService;
 import beyou.beyouapp.backend.user.validation.PasswordValidator;
 import beyou.beyouapp.backend.notification.EmailService;
 import beyou.beyouapp.backend.security.RefreshToken.RefreshTokenService;
@@ -36,6 +37,7 @@ public class PasswordResetService {
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
     private final RefreshTokenService refreshTokenService;
+    private final McpOAuthService mcpOAuthService;
 
     private static final SecureRandom secureRandom = new SecureRandom();
     private static final Base64.Encoder base64Encoder = Base64.getUrlEncoder();
@@ -106,6 +108,8 @@ public class PasswordResetService {
         passwordResetTokenRepository.save(resetToken);
 
         refreshTokenService.revokeAllForUser(user);
+        // An agent let in while somebody else held the account would outlive the reset otherwise.
+        mcpOAuthService.disconnectAll(user.getId());
     }
 
     private PasswordResetToken resolveValidToken(String token) {

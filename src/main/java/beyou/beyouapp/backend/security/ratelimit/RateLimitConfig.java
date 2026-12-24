@@ -247,6 +247,37 @@ public class RateLimitConfig {
                 .build();
     }
 
+    /** Messages an account's outside agents may send per minute, all of them together. */
+    public static final int MCP_MESSAGES_PER_MINUTE = 120;
+
+    /**
+     * {@code POST /mcp}: one JSON-RPC message from an outside agent. Twice the read budget, because
+     * an agent answering one question reads several things at once, and a cap all the same on one
+     * that loops.
+     */
+    public static Bucket createMcpBucket() {
+        return Bucket.builder()
+                .addLimit(Bandwidth.builder()
+                        .capacity(MCP_MESSAGES_PER_MINUTE)
+                        .refillGreedy(MCP_MESSAGES_PER_MINUTE, Duration.ofMinutes(1))
+                        .build())
+                .build();
+    }
+
+    /**
+     * {@code POST /oauth/register|token|revoke}, per address. Claude and ChatGPT call these from
+     * their own servers, so one address stands for many people; what is guessed at here is 256
+     * random bits, and the limit only bounds the work.
+     */
+    public static Bucket createAgentOAuthBucket() {
+        return Bucket.builder()
+                .addLimit(Bandwidth.builder()
+                        .capacity(60)
+                        .refillGreedy(60, Duration.ofMinutes(1))
+                        .build())
+                .build();
+    }
+
     public static Bucket createDocsBucket() {
         return Bucket.builder()
                 .addLimit(Bandwidth.builder()

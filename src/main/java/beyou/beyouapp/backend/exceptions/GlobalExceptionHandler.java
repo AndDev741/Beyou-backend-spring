@@ -75,7 +75,8 @@ public class GlobalExceptionHandler {
             // someone else's still answers NOTEBOOK_SOURCE_NOT_FOUND with the notebook's 400.
             ErrorKey.NOTEBOOK_HIGHLIGHT_NOT_FOUND,
             ErrorKey.NOTEBOOK_BOOK_FILE_MISSING,
-            ErrorKey.APPROVAL_NOT_FOUND);
+            ErrorKey.APPROVAL_NOT_FOUND,
+            ErrorKey.MCP_AGENT_NOT_FOUND);
 
     /**
      * Business errors whose answer is 409: the request was well formed and the caller's data

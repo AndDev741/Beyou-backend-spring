@@ -19,7 +19,9 @@ import org.springframework.ai.chat.model.ToolContext;
  * queueing a proposal the person still has to approve. Editing, deleting, completing, memory
  * and feedback wait for the person's next message, which is a turn they started themselves.
  *
- * <p>One instance per turn, put in the tool context by {@code AiAgentService.streamMessage}.
+ * <p>One instance per turn, put in the tool context by {@code AiAgentService.streamMessage}. An
+ * outside agent working over MCP has no turns this server can see, so there the hold lasts a few
+ * minutes instead ({@code McpToolRunner}).
  * A turn that reads nothing from outside is not affected at all.
  *
  * <p>The list is an allow-list on purpose: a tool added later is refused after outside content
@@ -82,11 +84,11 @@ public final class OutsideContentGuard {
     }
 
     /** Whether this tool is held back for the rest of the turn. */
-    boolean refuses(String toolName) {
+    public boolean refuses(String toolName) {
         return outsideContentRead.get() && !ALLOWED_AFTER_OUTSIDE_CONTENT.contains(toolName);
     }
 
-    boolean outsideContentRead() {
+    public boolean outsideContentRead() {
         return outsideContentRead.get();
     }
 }

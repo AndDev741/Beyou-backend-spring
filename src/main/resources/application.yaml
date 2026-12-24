@@ -151,6 +151,21 @@ beyou:
         displayName: ${OIDC_OMELHORSITE_DISPLAY_NAME:O Melhor Site}
         trustEmailVerified: ${OIDC_OMELHORSITE_TRUST_EMAIL_VERIFIED:false}
 
+# Beyou as an MCP server: outside agents (Claude, ChatGPT, a coding agent) sign in through OAuth
+# and work with the assistant's tools at <this server>/api/v1/mcp. Nothing has to be set.
+mcp:
+  # The origin written into the OAuth documents, e.g. https://api.beyouweb.com. Unset, it is read
+  # off each request (Host), with https whenever cookie.secure is on. Set it when the web app and
+  # the agents reach this server under different names.
+  public-url: ${MCP_PUBLIC_URL:}
+  oauth:
+    # Where a sign-in may send its code besides a program on the person's own machine: the
+    # callbacks of Claude, ChatGPT, VS Code and Cursor. An app outside this list cannot register.
+    # Comma-separated. Exact addresses; one ending in /* accepts one more path segment.
+    allowed-redirect-uris: ${MCP_OAUTH_ALLOWED_REDIRECT_URIS:https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,https://chatgpt.com/connector/oauth/*,https://vscode.dev/redirect,https://insiders.vscode.dev/redirect,cursor://anysphere.cursor-mcp/oauth/callback}
+    access-token-ttl: 1h
+    refresh-token-ttl: 90d
+
 frontend:
     url: ${FRONTEND_URL}
 

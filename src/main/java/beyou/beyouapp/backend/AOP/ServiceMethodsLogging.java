@@ -9,6 +9,7 @@ import org.aspectj.lang.annotation.Before;
 import org.aspectj.lang.annotation.Pointcut;
 import org.springframework.stereotype.Component;
 
+import beyou.beyouapp.backend.mcp.oauth.OAuthException;
 import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.security.JwtNotFoundException;
 import beyou.beyouapp.backend.exceptions.security.RefreshTokenDontMatchRaw;
@@ -73,6 +74,7 @@ public class ServiceMethodsLogging {
                 || e instanceof RefreshTokenNotFoundException
                 || e instanceof RefreshTokenExpiredException
                 || e instanceof RefreshTokenDontMatchRaw
+                || e instanceof OAuthException
                 || e instanceof IllegalArgumentException;
     }
 }

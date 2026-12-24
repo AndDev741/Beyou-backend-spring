@@ -260,4 +260,6 @@ public enum ErrorKey {
     NOTION_UNREACHABLE,
     // Notion answered with an error, timed out, or refused the change it was asked to make.
     NOTION_REQUEST_FAILED,
+    // An agent connected over MCP (V56). Also the answer for another user's agent.
+    MCP_AGENT_NOT_FOUND,
 }
