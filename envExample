@@ -234,6 +234,14 @@ BEFREE_URL=
 AGENT_PASS_ENABLED=true
 AGENT_PASS_LOCAL_HOUR=7
 
+# --- MCP server for outside agents (Claude, ChatGPT, coding agents) ---
+# Works with nothing set. The origin written into the OAuth documents; unset, it is read off each
+# request's Host, with https whenever COOKIE_SECURE is true.
+# MCP_PUBLIC_URL=https://api.beyouweb.com
+# Replaces the addresses an agent's sign-in may return to, comma-separated. Unset: the callbacks
+# of Claude, ChatGPT, VS Code and Cursor. A program on the person's own machine is always accepted.
+# MCP_OAUTH_ALLOWED_REDIRECT_URIS=
+
 # Spring Profile (dev or prod)
 SPRING_PROFILES_ACTIVE=dev
 

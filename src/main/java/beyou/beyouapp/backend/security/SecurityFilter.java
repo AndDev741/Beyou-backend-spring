@@ -68,6 +68,12 @@ public class SecurityFilter extends OncePerRequestFilter {
             // the request body, and its whole purpose is to work for someone who cannot
             // sign in.
             requestURI.equals("/notification/unsubscribe") ||
+            // Outside agents. /mcp takes its own token and never a JWT: McpAccessFilter is the whole
+            // check there. The three /oauth calls are how an agent gets that token.
+            requestURI.equals("/mcp") ||
+            requestURI.equals("/oauth/register") ||
+            requestURI.equals("/oauth/token") ||
+            requestURI.equals("/oauth/revoke") ||
             (requestURI.startsWith("/docs") && !requestURI.startsWith("/docs/admin")) ||
             requestURI.startsWith("/actuator") ||
             (requestURI.startsWith("/user/photo") && request.getMethod().equals("GET")) ||

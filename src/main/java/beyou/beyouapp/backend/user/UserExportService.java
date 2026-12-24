@@ -12,6 +12,7 @@ import beyou.beyouapp.backend.domain.connections.ConnectedAccountRepository;
 import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
 import beyou.beyouapp.backend.domain.connections.notion.NotionConnectionService;
 import beyou.beyouapp.backend.notification.push.PushService;
+import beyou.beyouapp.backend.mcp.oauth.McpOAuthService;
 import beyou.beyouapp.backend.domain.connections.approval.ApprovalService;
 import beyou.beyouapp.backend.domain.connections.pass.AgentHomeService;
 import beyou.beyouapp.backend.domain.common.CheckProgress;
@@ -130,6 +131,7 @@ public class UserExportService {
     private final BefreeConnectionService befreeConnectionService;
     private final NotionConnectionService notionConnectionService;
     private final PushService pushService;
+    private final McpOAuthService mcpOAuthService;
     private final ApprovalService approvalService;
     private final AgentHomeService agentHomeService;
     private final SecondBrainFactRepository secondBrainFactRepository;
@@ -373,6 +375,10 @@ public class UserExportService {
         }
         export.put("connectedApps", connectedApps);
 
+        // The outside agents (Claude, ChatGPT and the like) let into this Beyou over MCP, and how
+        // far. Their tokens are left out with the other credentials.
+        export.put("connectedAgents", mcpOAuthService.exportForUser(userId));
+
         // What the assistant proposed to do outside Beyou, with the full text of each
         // proposal and the answer it got. A mail it drafted in the person's name is theirs.
         export.put("assistantProposals", approvalService.exportForUser(userId));
@@ -410,8 +416,8 @@ public class UserExportService {
                 + "under dailyBriefings.");
         omitted.put("credentials", "Password hash, refresh tokens, any pending "
                 + "verification, reset or account-deletion codes, and the encrypted access "
-                + "Google or beFree gave Beyou for a connected account, with the short-lived "
-                + "ticket of a connection in progress. Nothing here is useful to you and all of it is "
+                + "Google or beFree gave Beyou for a connected account, the tokens of connected agents, and the "
+                + "short-lived ticket of a connection in progress. Nothing here is useful to you and all of it is "
                 + "dangerous in a file.");
         export.put("notIncluded", omitted);
 

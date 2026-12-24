@@ -48,7 +48,8 @@ public final class UserOwnedRows {
             "second_brain_sources", "second_brain_facts", "second_brain_questions", "second_brain_insights",
             "second_brain_notes", "second_brain_weekly_reviews", "notebook_book_highlights",
             "connected_accounts", "connection_tickets", "agent_approvals", "agent_proactive",
-            "befree_connections", "notion_connections", "push_devices");
+            "befree_connections", "notion_connections", "push_devices",
+            "mcp_grants");
 
     /** The Monday of the seeded weekly review. */
     public static final LocalDate WEEKLY_REVIEW_WEEK = LocalDate.of(2026, 11, 23);
@@ -311,6 +312,17 @@ public final class UserOwnedRows {
         jdbc.update("INSERT INTO push_devices (id, user_id, token, platform, created_at, last_seen_at) "
                 + "VALUES (?, ?, ?, 'ANDROID', ?, ?)", UUID.randomUUID(), userId, "seeded-" + UUID.randomUUID(),
                 now, now);
+        // An outside agent let in over MCP (V56), with a token. The app itself belongs to nobody.
+        UUID agentAppId = UUID.randomUUID();
+        UUID agentGrantId = UUID.randomUUID();
+        jdbc.update("INSERT INTO mcp_clients (id, client_id, name, redirect_uris, created_at, approved_at) "
+                + "VALUES (?, ?, 'Claude', 'https://claude.ai/api/mcp/auth_callback', ?, ?)",
+                agentAppId, "seeded-" + agentAppId, now, now);
+        jdbc.update("INSERT INTO mcp_grants (id, client_id, user_id, write_access, outside_apps, created_at) "
+                + "VALUES (?, ?, ?, true, false, ?)", agentGrantId, agentAppId, userId, now);
+        jdbc.update("INSERT INTO mcp_tokens (id, grant_id, kind, token_hash, expires_at) "
+                + "VALUES (?, ?, 'REFRESH', ?, ?)", UUID.randomUUID(), agentGrantId,
+                UUID.randomUUID().toString().replace("-", ""), now);
 
         return new Seeded(topicId, pageId, sectionNodeId, pageNodeId, cardId, itemGroupId, day);
     }

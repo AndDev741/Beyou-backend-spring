@@ -16,6 +16,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import beyou.beyouapp.backend.mcp.McpAccessFilter;
 import jakarta.servlet.DispatcherType;
 
 
@@ -27,6 +28,9 @@ public class SecurityConfig {
 
     @Autowired
     DocsImportSecretFilter docsImportSecretFilter;
+
+    @Autowired
+    McpAccessFilter mcpAccessFilter;
 
     @Value("${cors.allowed-pattern}")
     private String allowedOrigin;
@@ -71,8 +75,17 @@ public class SecurityConfig {
                             // address because an unauthenticated write is otherwise
                             // unthrottled: every other branch of that filter needs a user
                             // id and lets the request through when there is none.
-                            "/notification/unsubscribe"
+                            "/notification/unsubscribe",
+                            // How an outside agent gets its token (OAuth 2.1). It has no
+                            // session: PKCE and a fixed return address carry the proof. The
+                            // consent itself is /connections/agents/authorize, which needs one.
+                            "/oauth/register",
+                            "/oauth/token",
+                            "/oauth/revoke"
                         ).permitAll()
+                        // Outside agents, over MCP. McpAccessFilter is the only thing that
+                        // grants this authority, so a session's JWT opens nothing here.
+                        .requestMatchers("/mcp").hasAuthority(McpAccessFilter.AUTHORITY)
                         .requestMatchers("/actuator/**").permitAll()
                         .requestMatchers("/docs/admin/**").authenticated()
                         .requestMatchers("/docs/**").permitAll()
@@ -105,6 +118,7 @@ public class SecurityConfig {
                         )
                 )
                 .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(mcpAccessFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(docsImportSecretFilter, UsernamePasswordAuthenticationFilter.class)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()));
 
@@ -144,6 +158,9 @@ public class SecurityConfig {
         // matches everything. Patterns are matched against the path inside the servlet context,
         // so this is /notebook/book-files/**, not /api/v1/notebook/book-files/**.
         source.registerCorsConfiguration("/notebook/book-files/**", bookFileCors());
+        for (String path : java.util.List.of("/mcp", "/oauth/register", "/oauth/token", "/oauth/revoke")) {
+            source.registerCorsConfiguration(path, agentCors());
+        }
         source.registerCorsConfiguration("/**", config);
         return source;
     }
@@ -168,6 +185,25 @@ public class SecurityConfig {
         books.setAllowedMethods(java.util.List.of("GET", "HEAD", "OPTIONS"));
         books.setMaxAge(3600L);
         return books;
+    }
+
+    /**
+     * The routes outside agents call, from any origin: some of them run in a browser tab, and the
+     * /** config above answers 403 to an origin that is not Beyou's. The MCP spec asks for an
+     * Origin check against DNS rebinding, which works by borrowing what the browser sends on its
+     * own. Nothing is sent on its own here: the token rides in a header the page has to hold, no
+     * cookie is read, hence no credentials.
+     */
+    private static CorsConfiguration agentCors() {
+        CorsConfiguration agents = new CorsConfiguration();
+        agents.addAllowedOrigin("*");
+        agents.setAllowCredentials(false);
+        agents.addAllowedHeader("*");
+        agents.addExposedHeader("WWW-Authenticate");
+        agents.addExposedHeader("Retry-After");
+        agents.setAllowedMethods(java.util.List.of("POST", "GET", "DELETE", "OPTIONS"));
+        agents.setMaxAge(3600L);
+        return agents;
     }
 
     @Bean
