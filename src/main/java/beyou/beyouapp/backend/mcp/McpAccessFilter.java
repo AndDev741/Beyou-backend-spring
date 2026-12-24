@@ -63,10 +63,10 @@ public class McpAccessFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String token = bearer(request);
-        Optional<McpOAuthService.Access> access = token == null ? Optional.empty() : oauth.authenticate(token);
+        Optional<McpOAuthService.Access> access = oauth.authenticate(token);
         Optional<User> user = access.flatMap(found -> users.findById(found.userId()));
         if (user.isEmpty()) {
-            refuse(request, response, token != null);
+            refuse(request, response, !token.isEmpty());
             return;
         }
         var authentication = new UsernamePasswordAuthenticationToken(user.get(), null,
@@ -87,12 +87,12 @@ public class McpAccessFilter extends OncePerRequestFilter {
                 + "\",\"error_description\":\"Sign in to Beyou to use this server\"}");
     }
 
+    /** Empty when none was sent, which is checked like any other token and matches none. */
     private static String bearer(HttpServletRequest request) {
         String header = request.getHeader("Authorization");
         if (header == null || !header.regionMatches(true, 0, BEARER, 0, BEARER.length())) {
-            return null;
+            return "";
         }
-        String token = header.substring(BEARER.length()).trim();
-        return token.isEmpty() ? null : token;
+        return header.substring(BEARER.length()).trim();
     }
 }

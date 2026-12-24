@@ -82,7 +82,7 @@ public class McpOAuthController {
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<OAuthDto.Error> unreadable(HttpMessageNotReadableException e) {
+    public ResponseEntity<OAuthDto.Error> unreadable() {
         return ResponseEntity.badRequest()
                 .body(new OAuthDto.Error("invalid_client_metadata", "the body is not a JSON client registration"));
     }
