@@ -6,7 +6,7 @@
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>4.1.1</version>
+		<version>4.1.4</version>
 		<relativePath /> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>beyou.beyouapp</groupId>
@@ -29,8 +29,11 @@
 	</scm>
 	<properties>
 		<java.version>25</java.version>
-		<postgresql.version>42.7.11</postgresql.version>
-		<log4j2.version>2.25.4</log4j2.version>
+		<!-- Security overrides, both above what Boot 4.1 and google-api-client bring:
+		     CVE-2026-53914 (Kotlin before 2.4.20) and CVE-2026-102554 (Guava before 33.7.2).
+		     Drop each one once the parent or the library ships a fixed version. -->
+		<kotlin.version>2.4.21</kotlin.version>
+		<guava.version>33.8.0-jre</guava.version>
 		<spring-ai.version>2.0.1</spring-ai.version>
 		<sentry.version>8.61.1</sentry.version>
 	</properties>
@@ -85,8 +88,10 @@
 		</dependency>
 		<dependency>
 			<groupId>org.springdoc</groupId>
-			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-			<version>3.1.1</version>
+			<!-- The generator only (/v3/api-docs). The -ui module ships Swagger UI, whose bundled
+			     DOMPurify keeps failing the security scan. -->
+			<artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+			<version>3.3.1</version>
 		</dependency>
 		<dependency>
 			<groupId>org.postgresql</groupId>
@@ -152,6 +157,13 @@
 		<dependency>
 			<groupId>org.springframework.ai</groupId>
 			<artifactId>spring-ai-starter-model-openai</artifactId>
+			<exclusions>
+				<!-- okhttp 4.12 asks for 1.9.10. Kotlin 2 folded it into kotlin-stdlib. -->
+				<exclusion>
+					<groupId>org.jetbrains.kotlin</groupId>
+					<artifactId>kotlin-stdlib-common</artifactId>
+				</exclusion>
+			</exclusions>
 		</dependency>
 
 		<dependency>
@@ -231,6 +243,11 @@
 				<version>${spring-ai.version}</version>
 				<type>pom</type>
 				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>com.google.guava</groupId>
+				<artifactId>guava</artifactId>
+				<version>${guava.version}</version>
 			</dependency>
 		</dependencies>
 	</dependencyManagement>

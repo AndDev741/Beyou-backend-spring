@@ -44,7 +44,7 @@ Beyou helps people build better days: track habits, set goals, plan daily routin
 | Notebook sources | Apache PDFBox (PDF text), jsoup (HTML to text) |
 | Caching | Spring Cache + Caffeine |
 | Rate limiting | Bucket4j |
-| API docs | springdoc OpenAPI / Swagger UI |
+| API docs | springdoc OpenAPI (the spec only, no Swagger UI) |
 | Mail | Spring Mail (password reset, verification) |
 | Testing | JUnit 5, Mockito, Spring Security Test, **Testcontainers** (PostgreSQL) |
 | Build | Maven, Lombok, OWASP Dependency-Check |
@@ -130,7 +130,7 @@ All endpoints are served under the `/api/v1` context path, e.g.:
 POST http://localhost:8099/api/v1/auth/login
 ```
 
-The Actuator/management server runs separately on port `9091` and is **not** versioned — `/actuator/health` stays at the root. Swagger UI is available in non-production profiles at `/api/v1/swagger-ui/index.html`.
+The Actuator/management server runs separately on port `9091` and is **not** versioned — `/actuator/health` stays at the root. The generated OpenAPI spec is served in non-production profiles at `/api/v1/v3/api-docs`.
 
 ### Endpoint groups
 
@@ -207,7 +207,7 @@ src/main/java/beyou/beyouapp/backend/
 | Profile | Database | `ddl-auto` | Notes |
 |---------|----------|-----------|-------|
 | `dev` | PostgreSQL `beyou` | `validate` | Local development |
-| `prod` | PostgreSQL | `validate` | CORS wildcard rejected, Swagger off, actuator localhost-only |
+| `prod` | PostgreSQL | `validate` | CORS wildcard rejected, `/v3/api-docs` off, actuator localhost-only |
 | `test` | Testcontainers PostgreSQL | `validate` | Unit/integration tests |
 | `e2e` | PostgreSQL `beyou_e2e` | `validate` | Playwright suite; auto-verifies e-mails, rate limiting off, Google, beFree and Notion replaced by in-memory stand-ins |
 
