@@ -6,6 +6,7 @@ import beyou.beyouapp.backend.exceptions.BusinessException;
 import io.sentry.Hint;
 import io.sentry.IScopes;
 import io.sentry.SentryEvent;
+import io.sentry.SentryOptions;
 import io.sentry.protocol.SentryId;
 import io.sentry.spring7.SentryExceptionResolver;
 import io.sentry.spring7.tracing.SpringServletTransactionNameProvider;
@@ -41,6 +42,8 @@ class SentryCapturePathTest {
 
     private SentryEvent captureEventFor(Exception thrown) {
         IScopes scopes = mock(IScopes.class);
+        // The resolver reads its logger from the options since Sentry 8.61.
+        when(scopes.getOptions()).thenReturn(new SentryOptions());
         when(scopes.captureEvent(any(SentryEvent.class), any(Hint.class)))
                 .thenReturn(new SentryId());
 
