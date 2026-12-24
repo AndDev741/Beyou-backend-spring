@@ -44,6 +44,24 @@ public enum ErrorKey {
     QUICK_NOTE_LIMIT_REACHED,
     // "Make it a task" on a note that already became one. 409, and no second task is made.
     QUICK_NOTE_ALREADY_CONVERTED,
+    // Second Brain. A fact or a question that belongs to someone else answers its NOT_FOUND key
+    // too, as 404, like the quick notes' key above.
+    SECOND_BRAIN_FACT_NOT_FOUND,
+    // A new fact when SecondBrainFact.MAX_PER_USER are already kept. 409: the request is fine,
+    // the profile is full. Deleting a fact makes room.
+    SECOND_BRAIN_FACT_LIMIT_REACHED,
+    SECOND_BRAIN_QUESTION_NOT_FOUND,
+    // Answering or skipping a question that was already answered or skipped. 409.
+    SECOND_BRAIN_QUESTION_CLOSED,
+    // A memory note that is not the caller's, or does not exist. 404, like the facts' key.
+    SECOND_BRAIN_NOTE_NOT_FOUND,
+    // Keeping or discarding a sentence the old hidden note does not hold (any more). 404.
+    SECOND_BRAIN_OLD_NOTE_LINE_NOT_FOUND,
+    // A weekly review that is not the caller's, or does not exist. 404, like the facts' key.
+    SECOND_BRAIN_REVIEW_NOT_FOUND,
+    // Setting the intention on a review that is not the last closed week's. 409: an intention is
+    // for the week ahead, and that review's week ahead is already over.
+    SECOND_BRAIN_REVIEW_CLOSED,
     MOOD_NOT_FOUND,
     // A mood is a report, not a plan: MoodService refuses days after the owner's today.
     MOOD_FUTURE_DATE,
@@ -63,6 +81,8 @@ public enum ErrorKey {
     ROUTINE_ITEM_AMBIGUOUS,
     // Sections sent for a LIST routine, or items sent for a DAILY one.
     ROUTINE_SHAPE_MISMATCH,
+    // A check or skip on a day the item's own days leave out (ItemGroup.days)
+    ROUTINE_ITEM_NOT_ACTIVE_ON_DAY,
     ITEM_END_BEFORE_START,
     ITEM_START_OUT_OF_SECTION,
     ITEM_END_OUT_OF_SECTION,
@@ -139,6 +159,11 @@ public enum ErrorKey {
     NOTEBOOK_PAGE_NOT_OWNED,
     // The id named a page where only a topic (a root) makes sense, or the other way round.
     NOTEBOOK_TOPIC_REQUIRED,
+    // Archiving a topic an active study cycle plans (the topic or a page inside it is a subject).
+    // Details name the cycle; the person takes the topic out of it, or archives the cycle, first.
+    NOTEBOOK_TOPIC_IN_CYCLE,
+    // A page of an archived topic named as a study cycle's subject.
+    NOTEBOOK_TOPIC_ARCHIVED,
     // Putting the page on this board would make it reachable from itself.
     NOTEBOOK_BOARD_CYCLE,
     NOTEBOOK_NODE_NOT_FOUND,
@@ -177,6 +202,17 @@ public enum ErrorKey {
     // The page's document was written since the editor read it (another device, another tab, the
     // assistant). The editor reads the page again and merges before saving.
     NOTEBOOK_CONTENT_CONFLICT,
+    // The book reader (V48). A stored book counts against a per-account quota of 1 GB.
+    NOTEBOOK_BOOK_QUOTA_REACHED,
+    // The source has no stored file: a PDF added before files were kept, a link, or pasted text.
+    NOTEBOOK_BOOK_FILE_MISSING,
+    // The file attached to an old PDF source has a different number of pages than the one read
+    // before, so it is not the same book and the chunks already stored would point at wrong pages.
+    NOTEBOOK_BOOK_PAGES_MISMATCH,
+    // The signed book link is wrong or past its expiry. The client asks for a new one.
+    NOTEBOOK_BOOK_LINK_EXPIRED,
+    NOTEBOOK_HIGHLIGHT_NOT_FOUND,
+    NOTEBOOK_HIGHLIGHT_LIMIT_REACHED,
     // Study cycles (StudyCycleService). Not-owned and not-found stay separate, like the notebook's.
     STUDY_CYCLE_NOT_FOUND,
     STUDY_CYCLE_NOT_OWNED,
@@ -193,4 +229,35 @@ public enum ErrorKey {
     STUDY_SESSION_NOT_FOUND,
     // A manual session dated in the future or more than 30 days back, on the owner's calendar.
     STUDY_SESSION_DATE,
+    // Outside apps (V50). The server has no Google client, or the switch is off.
+    CONNECTION_UNAVAILABLE,
+    // The return from Google carries a state this account did not start, or one that expired.
+    CONNECTION_TICKET_INVALID,
+    // Google refused the code, or granted nothing Beyou asked for.
+    CONNECTION_OAUTH_FAILED,
+    // The level asked for needs scopes Google has not granted: the client starts a consent trip.
+    CONNECTION_CONSENT_NEEDED,
+    // No Google account is connected, or Google no longer honours the stored grant.
+    CONNECTION_NOT_CONNECTED,
+    // The Calendar or Gmail API is switched off in Beyou's Google Cloud project.
+    GOOGLE_API_DISABLED,
+    GOOGLE_REQUEST_FAILED,
+    // A message or event id Google does not know.
+    GOOGLE_ITEM_NOT_FOUND,
+    // The approval queue. Also the answer for another user's approval.
+    APPROVAL_NOT_FOUND,
+    // Already approved, rejected or failed.
+    APPROVAL_CLOSED,
+    // Its moment passed: the event's start, or a week for a mail.
+    APPROVAL_EXPIRED,
+    // Twenty proposals are already waiting for an answer.
+    APPROVAL_LIMIT_REACHED,
+    // beFree as a connected app (V51). The server could not be reached at all, so nothing was done.
+    BEFREE_UNREACHABLE,
+    // beFree answered with an error, timed out, or refused the change it was asked to make.
+    BEFREE_REQUEST_FAILED,
+    // Notion as a connected app (V52). The server could not be reached at all, so nothing was done.
+    NOTION_UNREACHABLE,
+    // Notion answered with an error, timed out, or refused the change it was asked to make.
+    NOTION_REQUEST_FAILED,
 }

@@ -6,8 +6,11 @@ import java.util.Map;
 /**
  * Which frontend domains a WRITE tool touches — travels inside the
  * toolFinished event so the client refetches exactly what changed.
- * Read tools (and context tools, whose data has no UI yet) return empty.
- * Domain names match the frontend Redux slices.
+ * Read tools return empty (readSecondBrainWeek and readItemNotes among them),
+ * and so does updateChatContext.
+ * Domain names match the frontend Redux slices, with the exceptions noted
+ * on their entries: a page that holds its own state and reads again when
+ * told to.
  */
 public final class AgentToolDomains {
 
@@ -62,8 +65,21 @@ public final class AgentToolDomains {
             Map.entry("reorderMicroTasks", List.of("focus")),
             // Mood. getUserMoodHistory only reads, so it stays out of this map.
             Map.entry("logUserMood", List.of("mood")),
+            // Calendar. getCalendar only reads. There is no calendar slice: the page and the widget
+            // hold their own range, and the client turns this domain into "re-read it" (and, on web,
+            // a reminder resync, so a task the chat set for ten minutes from now still reminds).
+            // Completing pays XP, so perfil rides along.
+            Map.entry("createCalendarTask", List.of("calendar")),
+            Map.entry("editCalendarTask", List.of("calendar")),
+            Map.entry("deleteCalendarTask", List.of("calendar")),
+            Map.entry("completeCalendarTask", List.of("calendar", "perfil")),
             // Quick notes (the Ideas board). getQuickNotes only reads.
             Map.entry("createQuickNote", List.of("quickNotes")),
+            // Memory. There is no secondBrain slice: the Second Brain page holds its own state,
+            // and a page left open while the assistant saved a line showed the old profile until
+            // it was reloaded. The clients turn this domain into "read the page again, quietly".
+            Map.entry("rememberAboutUser", List.of("secondBrain")),
+            Map.entry("rememberAboutItem", List.of("secondBrain")),
             // Study notebook. listStudyTopics, getStudyPlanForToday and getStudyBoard only read.
             // perfil rides along wherever a page's status can move: finishing a page pays XP, and
             // adding or removing a node can finish or reopen the page that holds the board.
@@ -87,7 +103,18 @@ public final class AgentToolDomains {
             Map.entry("archiveStudyCycle", List.of("studyCycles")),
             Map.entry("deleteStudyCycle", List.of("studyCycles")),
             Map.entry("logStudySession", List.of("studyCycles")),
-            Map.entry("deleteStudySession", List.of("studyCycles")));
+            Map.entry("deleteStudySession", List.of("studyCycles")),
+            // Outside apps. getGoogleCalendar, searchGmail, readGmailMessage and
+            // getPendingApprovals only read. The two queue tools write nothing outside Beyou:
+            // they add a proposal, and the clients turn this domain into "read the approval
+            // queue and the assistant's home again".
+            Map.entry("queueGoogleCalendarEvent", List.of("approvals")),
+            Map.entry("queueEmail", List.of("approvals")),
+            // beFree. listBefreeTools and callBefreeRead only read; a proposed change is one
+            // more card in the same queue.
+            Map.entry("queueBefreeAction", List.of("approvals")),
+            // Notion, the same: listNotionTools and callNotionRead only read.
+            Map.entry("queueNotionAction", List.of("approvals")));
 
     private AgentToolDomains() {}
 

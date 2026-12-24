@@ -166,6 +166,67 @@ class NotificationPreferencesIntegrationTest extends AbstractIntegrationTest {
                 .isEmpty();
     }
 
+    // ---- Second Brain mail ----
+
+    /**
+     * The one switch on this row that starts off. The other mails go to everybody until they
+     * say no; this one goes to nobody until they say yes, and an account with no row at all
+     * has not said yes.
+     */
+    @Test
+    @DisplayName("Second Brain mail is off for a new row and for no row, and reading it creates nothing")
+    void secondBrainMailStartsOff() {
+        assertThat(service.secondBrainEmail(user.getId())).as("no row").isFalse();
+        assertThat(service.secondBrainMailTarget(user.getId())).isEmpty();
+        entityManager.flush();
+        assertThat(entityManager.createNativeQuery("SELECT count(*) FROM notification_preferences WHERE user_id = :id")
+                .setParameter("id", user.getId()).getSingleResult())
+                .as("asking is not a reason to write a row").isEqualTo(0L);
+
+        NotificationPreferences fresh = service.getOrCreate(user);
+        assertThat(fresh.isSecondBrainEmail()).as("a new row").isFalse();
+        assertThat(fresh.isEngagementEmail()).isTrue();
+        assertThat(service.secondBrainEmail(user.getId())).isFalse();
+    }
+
+    @Test
+    @DisplayName("turning Second Brain mail on touches no other switch, and a body without it leaves it on")
+    void secondBrainMailIsItsOwnSwitch() {
+        NotificationPreferences on = service.update(user, new UpdateNotificationPreferencesDTO(null, null, null, null, true));
+
+        assertThat(on.isSecondBrainEmail()).isTrue();
+        assertThat(on.isEngagementEmail()).isTrue();
+        assertThat(on.isReminderEmail()).isTrue();
+        assertThat(on.isReminderWeb()).isTrue();
+        assertThat(service.secondBrainEmail(user.getId())).isTrue();
+        assertThat(service.secondBrainMailTarget(user.getId())).get()
+                .extracting(NotificationPreferences::getUnsubscribeToken).isEqualTo(on.getUnsubscribeToken());
+
+        // What every client that predates the switch sends.
+        NotificationPreferences after = service.update(user, new UpdateNotificationPreferencesDTO(false, null, null, null, null));
+        assertThat(after.isSecondBrainEmail()).as("absent from the body, so still on").isTrue();
+
+        assertThat(service.update(user, new UpdateNotificationPreferencesDTO(null, null, null, null, false))
+                .isSecondBrainEmail()).isFalse();
+        assertThat(service.secondBrainEmail(user.getId())).isFalse();
+    }
+
+    /** One link in every unprompted mail, and it stops all of them. The mail's footer says so. */
+    @Test
+    @DisplayName("the unsubscribe link turns Second Brain mail off together with the nudges")
+    void unsubscribeTurnsSecondBrainMailOffToo() {
+        String token = service.update(user, new UpdateNotificationPreferencesDTO(null, null, null, null, true))
+                .getUnsubscribeToken();
+
+        assertThat(service.unsubscribeByToken(token)).isTrue();
+
+        NotificationPreferences after = service.getOrCreate(user);
+        assertThat(after.isSecondBrainEmail()).isFalse();
+        assertThat(after.isEngagementEmail()).isFalse();
+        assertThat(after.isReminderEmail()).as("a reminder is mail the person set up themselves").isTrue();
+        assertThat(service.secondBrainMailTarget(user.getId())).isEmpty();
+    }
+
     @Test
     @DisplayName("a new row has every reminder channel on and 09:00 as the default time")
     void remindersDefaultOn() {
@@ -184,9 +245,9 @@ class NotificationPreferencesIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("an engagement-only update leaves the reminder settings alone")
     void engagementOnlyUpdateKeepsReminders() {
-        service.update(user, new UpdateNotificationPreferencesDTO(null, null, null, LocalTime.of(7, 30)));
+        service.update(user, new UpdateNotificationPreferencesDTO(null, null, null, LocalTime.of(7, 30), null));
 
-        NotificationPreferences after = service.update(user, new UpdateNotificationPreferencesDTO(false, null, null, null));
+        NotificationPreferences after = service.update(user, new UpdateNotificationPreferencesDTO(false, null, null, null, null));
 
         assertThat(after.isEngagementEmail()).isFalse();
         assertThat(after.isReminderEmail()).as("absent from the body, so still on").isTrue();
@@ -197,7 +258,7 @@ class NotificationPreferencesIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("a reminder-only update leaves the engagement switch alone, and each field is independent")
     void reminderOnlyUpdateKeepsEngagement() {
-        NotificationPreferences after = service.update(user, new UpdateNotificationPreferencesDTO(null, false, null, null));
+        NotificationPreferences after = service.update(user, new UpdateNotificationPreferencesDTO(null, false, null, null, null));
 
         assertThat(after.isEngagementEmail()).isTrue();
         assertThat(after.isReminderEmail()).isFalse();
@@ -209,9 +270,9 @@ class NotificationPreferencesIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("an empty update changes nothing")
     void emptyUpdateChangesNothing() {
         // A mix of on and off, so reading a missing field as either value shows up.
-        service.update(user, new UpdateNotificationPreferencesDTO(false, null, false, LocalTime.of(6, 15)));
+        service.update(user, new UpdateNotificationPreferencesDTO(false, null, false, LocalTime.of(6, 15), null));
 
-        NotificationPreferences after = service.update(user, new UpdateNotificationPreferencesDTO(null, null, null, null));
+        NotificationPreferences after = service.update(user, new UpdateNotificationPreferencesDTO(null, null, null, null, null));
 
         assertThat(after.isEngagementEmail()).isFalse();
         assertThat(after.isReminderEmail()).isTrue();
@@ -223,7 +284,7 @@ class NotificationPreferencesIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("the default time is kept to the minute")
     void defaultTimeDropsSeconds() {
         NotificationPreferences after = service.update(user,
-                new UpdateNotificationPreferencesDTO(null, null, null, LocalTime.of(7, 30, 45)));
+                new UpdateNotificationPreferencesDTO(null, null, null, LocalTime.of(7, 30, 45), null));
 
         assertThat(after.getReminderDefaultTime()).isEqualTo(LocalTime.of(7, 30));
     }
@@ -247,7 +308,7 @@ class NotificationPreferencesIntegrationTest extends AbstractIntegrationTest {
         other.setEmail("prefs-" + UUID.randomUUID() + "@test.com");
         other.setPassword("irrelevant-for-this-test");
         other = userRepository.save(other);
-        service.update(user, new UpdateNotificationPreferencesDTO(null, false, null, LocalTime.of(8, 0)));
+        service.update(user, new UpdateNotificationPreferencesDTO(null, false, null, LocalTime.of(8, 0), null));
 
         Map<UUID, ReminderSettings> settings = service.reminderSettings(List.of(user.getId(), other.getId()));
 

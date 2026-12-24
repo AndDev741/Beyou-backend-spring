@@ -97,6 +97,16 @@ class RateLimitFilterTest {
         }
     }
 
+    // Sign in with Apple is the same kind of door: anonymous, and it can create an account.
+    @Test
+    void shouldThrottleAppleSignInPerAddress() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            assertEquals(200, callFilterFrom("POST", "/auth/apple/mobile", "10.0.0.17").getStatus());
+        }
+        MockHttpServletResponse sixth = callFilterFrom("POST", "/auth/apple/mobile", "10.0.0.17");
+        assertEquals(429, sixth.getStatus(), "/auth/apple/mobile is not in the auth bucket");
+    }
+
     // One bucket for every sign-in door, so switching from the password form to a federated
     // button cannot hand the same address a second allowance.
     @Test
@@ -298,6 +308,72 @@ class RateLimitFilterTest {
 
         assertEquals(200, callFilter("GET", "/daily-briefing").getStatus(),
                 "polling for prose ate the allowance the briefing itself needs");
+    }
+
+    // Second Brain's refill, answer and overview refresh can each call the model, so they
+    // spend one hourly budget between them. Thirty split three ways proves the key is shared:
+    // with a bucket per route every one of these would still have twenty left.
+    @Test
+    void shouldShareOneHourlyBudgetAcrossTheSecondBrainModelRoutes() throws Exception {
+        authenticateUser();
+
+        for (int i = 0; i < 10; i++) {
+            assertEquals(200, callFilter("POST", "/second-brain/questions/refill").getStatus());
+            assertEquals(200, callFilter("POST", "/second-brain/questions/" + UUID.randomUUID() + "/answer").getStatus());
+            assertEquals(200, callFilter("POST", "/second-brain/insight/refresh").getStatus());
+        }
+
+        assertEquals(429, callFilter("POST", "/second-brain/questions/refill").getStatus());
+        assertEquals(429, callFilter("POST", "/second-brain/questions/" + UUID.randomUUID() + "/answer").getStatus());
+        MockHttpServletResponse blocked = callFilter("POST", "/second-brain/insight/refresh");
+        assertEquals(429, blocked.getStatus());
+        assertNotNull(blocked.getHeader("Retry-After"));
+    }
+
+    // Writing the weekly review can call the model for its paragraph, so it spends the same
+    // budget as the other three. Fifteen of each: a bucket of its own would leave it fifteen.
+    @Test
+    void shouldCountWritingTheWeeklyReviewAgainstTheSecondBrainModelBudget() throws Exception {
+        authenticateUser();
+
+        for (int i = 0; i < 15; i++) {
+            assertEquals(200, callFilter("POST", "/second-brain/reviews/write").getStatus());
+            assertEquals(200, callFilter("POST", "/second-brain/insight/refresh").getStatus());
+        }
+
+        MockHttpServletResponse blocked = callFilter("POST", "/second-brain/reviews/write");
+        assertEquals(429, blocked.getStatus());
+        assertNotNull(blocked.getHeader("Retry-After"));
+        assertEquals(429, callFilter("POST", "/second-brain/questions/refill").getStatus());
+    }
+
+    // The switches, the facts, a skip and the review's cheap routes never reach the model, and
+    // the page read is a plain read. None of them may eat the model budget, and that budget is
+    // not the assistant's.
+    @Test
+    void shouldKeepTheCheapSecondBrainRequestsOffTheModelBudget() throws Exception {
+        authenticateUser();
+        UUID id = UUID.randomUUID();
+
+        callFilter("GET", "/second-brain");
+        callFilter("PUT", "/second-brain/sources/MOOD");
+        callFilter("POST", "/second-brain/facts");
+        callFilter("PUT", "/second-brain/facts/" + id);
+        callFilter("DELETE", "/second-brain/facts/" + id);
+        callFilter("POST", "/second-brain/questions/" + id + "/skip");
+        // Step 3's own: reading the reviews, marking one seen, setting an intention and
+        // turning the AI side off call no model either.
+        callFilter("GET", "/second-brain/reviews");
+        callFilter("POST", "/second-brain/reviews/" + id + "/seen");
+        callFilter("PUT", "/second-brain/reviews/" + id + "/intention");
+        callFilter("DELETE", "/second-brain/insight");
+
+        for (int i = 0; i < 30; i++) {
+            assertEquals(200, callFilter("POST", "/second-brain/insight/refresh").getStatus(),
+                    "the Second Brain model budget was consumed by a request that calls no model");
+        }
+        assertEquals(200, callFilter("POST", "/ai/agent/chats/" + id + "/stream").getStatus(),
+                "Second Brain spent the assistant's budget");
     }
 
     private void authenticateUser() {

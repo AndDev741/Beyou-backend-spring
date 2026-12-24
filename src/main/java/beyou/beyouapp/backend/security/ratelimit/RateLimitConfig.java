@@ -203,9 +203,12 @@ public class RateLimitConfig {
     public static final int NOTEBOOK_SOURCES_PER_HOUR = 20;
 
     /**
-     * {@code POST /notebook/pages/{id}/sources/*}: a PDF parsed in memory, a page fetched from the
-     * internet, or pasted text, each read in the background and embedded when a model is set.
-     * Twenty an hour is a whole reading list in one sitting.
+     * {@code POST /notebook/pages/{id}/sources/*}: a PDF stored on disk for the book reader (up to
+     * 60 MB), a page fetched from the internet, or pasted text, each read in the background and
+     * embedded when a model is set. {@code POST /notebook/sources/{id}/file} (the file of an old
+     * PDF source) and {@code .../complete} (reading a stored book again) spend the same budget,
+     * since each starts the same background read. Twenty an hour is a whole reading list in one
+     * sitting.
      */
     public static Bucket createNotebookSourceBucket() {
         return Bucket.builder()
@@ -222,6 +225,24 @@ public class RateLimitConfig {
                 .addLimit(Bandwidth.builder()
                         .capacity(120)
                         .refillGreedy(120, Duration.ofMinutes(1))
+                        .build())
+                .build();
+    }
+
+    /** Range requests per address per minute on the book reader's signed file. */
+    public static final int BOOK_FILE_REQUESTS_PER_MINUTE = 900;
+
+    /**
+     * Header-less {@code GET /notebook/book-files/**} (signed URL, no JWT). pdf.js fetches a book in
+     * 64 KB ranges as pages scroll in, so a fast scroll through a big book is hundreds of requests
+     * a minute from one reader. 900 a minute covers that with room; each request is a disk read
+     * of one range, and the signature check happens before any byte is read.
+     */
+    public static Bucket createBookFileBucket() {
+        return Bucket.builder()
+                .addLimit(Bandwidth.builder()
+                        .capacity(BOOK_FILE_REQUESTS_PER_MINUTE)
+                        .refillGreedy(BOOK_FILE_REQUESTS_PER_MINUTE, Duration.ofMinutes(1))
                         .build())
                 .build();
     }

@@ -8,6 +8,12 @@ import beyou.beyouapp.backend.domain.category.CategoryRepository;
 import beyou.beyouapp.backend.domain.checkday.CheckHistoryService;
 import beyou.beyouapp.backend.domain.checkday.EntityCheckDay;
 import beyou.beyouapp.backend.domain.checkday.EntityCheckDayRepository;
+import beyou.beyouapp.backend.domain.connections.ConnectedAccountRepository;
+import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
+import beyou.beyouapp.backend.domain.connections.notion.NotionConnectionService;
+import beyou.beyouapp.backend.notification.push.PushService;
+import beyou.beyouapp.backend.domain.connections.approval.ApprovalService;
+import beyou.beyouapp.backend.domain.connections.pass.AgentHomeService;
 import beyou.beyouapp.backend.domain.common.CheckProgress;
 import beyou.beyouapp.backend.domain.common.UserDateResolver;
 import beyou.beyouapp.backend.domain.common.XpProgress;
@@ -30,12 +36,21 @@ import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleRepository;
 import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleTopicRepository;
 import beyou.beyouapp.backend.domain.notebook.cycle.StudySessionRepository;
 import beyou.beyouapp.backend.domain.notebook.source.NotebookSourceRepository;
+import beyou.beyouapp.backend.domain.notebook.book.BookHighlightService;
+import beyou.beyouapp.backend.domain.notebook.book.NotebookBookHighlightRepository;
 import beyou.beyouapp.backend.domain.notebook.diagram.DiagramJson;
 import beyou.beyouapp.backend.domain.notebook.study.NotebookChatMessageRepository;
 import beyou.beyouapp.backend.domain.notebook.study.NotebookStudyOutputRepository;
 import beyou.beyouapp.backend.domain.mood.MoodService;
 import beyou.beyouapp.backend.domain.quicknote.QuickNoteRepository;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactRepository;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainInsightRepository;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNoteRepository;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestionRepository;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainReviews;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainStore;
 import beyou.beyouapp.backend.domain.routine.itemGroup.HabitGroup;
+import beyou.beyouapp.backend.domain.routine.itemGroup.ItemGroup;
 import beyou.beyouapp.backend.domain.routine.itemGroup.TaskGroup;
 import beyou.beyouapp.backend.domain.routine.schedule.Schedule;
 import beyou.beyouapp.backend.domain.routine.specializedRoutines.DiaryRoutine;
@@ -59,6 +74,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -87,6 +103,8 @@ public class UserExportService {
     private final NotebookPageRepository notebookPageRepository;
     private final NotebookCardRepository notebookCardRepository;
     private final NotebookSourceRepository notebookSourceRepository;
+    private final NotebookBookHighlightRepository notebookBookHighlightRepository;
+    private final BookHighlightService bookHighlightService;
     private final NotebookChatMessageRepository notebookChatMessageRepository;
     private final RoadmapDraftService roadmapDraftService;
     private final NotebookBoardNodeRepository notebookBoardNodeRepository;
@@ -107,6 +125,18 @@ public class UserExportService {
     private final NotificationSendRepository notificationSendRepository;
     private final CalendarTaskRepository calendarTaskRepository;
     private final QuickNoteRepository quickNoteRepository;
+    private final SecondBrainStore secondBrainStore;
+    private final ConnectedAccountRepository connectedAccountRepository;
+    private final BefreeConnectionService befreeConnectionService;
+    private final NotionConnectionService notionConnectionService;
+    private final PushService pushService;
+    private final ApprovalService approvalService;
+    private final AgentHomeService agentHomeService;
+    private final SecondBrainFactRepository secondBrainFactRepository;
+    private final SecondBrainQuestionRepository secondBrainQuestionRepository;
+    private final SecondBrainInsightRepository secondBrainInsightRepository;
+    private final SecondBrainNoteRepository secondBrainNoteRepository;
+    private final SecondBrainReviews secondBrainReviews;
 
     @Transactional(readOnly = true)
     public Map<String, Object> exportUserData() {
@@ -130,9 +160,11 @@ public class UserExportService {
         profile.put("theme", user.getThemeInUse());
         profile.put("widgetsInUse", user.getWidgetsIdInUse() == null
                 ? List.of() : List.copyOf(user.getWidgetsIdInUse()));
-        // The note the assistant keeps about this person ACROSS conversations. It is
-        // written by a model, about a user, and stored on their row — an inference held
-        // about someone is their data whether or not they typed it.
+        // The note the assistant kept about this person ACROSS conversations before Second
+        // Brain's memory replaced it. Nothing writes it now, but it stays until the person has
+        // kept or discarded every sentence on the Second Brain page. It was written by a model,
+        // about a user, and stored on their row: an inference held about someone is their data
+        // whether or not they typed it.
         profile.put("assistantNotesAboutYou", user.getUserContext());
         profile.put("progress", xp(user.getXpProgress()));
         profile.put("streak", streak(user.getCheckProgress()));
@@ -153,6 +185,11 @@ public class UserExportService {
         reminders.put("defaultTime", preferences.map(NotificationPreferences::getReminderDefaultTime)
                 .orElse(CalendarReminderTime.DEFAULT_TIME).toString());
         profile.put("reminders", reminders);
+        // The Second Brain mail switch, also on that row. The one that defaults to off: no row
+        // means the person never turned it on.
+        profile.put("secondBrainEmails", preferences
+                .map(NotificationPreferences::isSecondBrainEmail)
+                .orElse(false));
         profile.put("linkedSignIns", linkedSignIns(userId));
         export.put("profile", profile);
 
@@ -286,6 +323,10 @@ public class UserExportService {
                     return map;
                 }).toList());
 
+        // Second Brain: what Beyou was told and what it concluded about the person. Six
+        // queries whatever the account holds.
+        export.put("secondBrain", secondBrain(userId));
+
         // The study notebook: one query per table, never per page, so the export stays flat in
         // query count however big the notebook grows (UserExportQueryCountTest).
         export.put("notebook", notebook(userId));
@@ -308,6 +349,42 @@ public class UserExportService {
                     return map;
                 }).toList());
 
+        // Outside apps: which account is connected and how far the assistant may go in it.
+        // The grant itself is a credential and stays out (see notIncluded.credentials). No
+        // mail, no Google Calendar event and no ledger entry is listed because Beyou stores none.
+        List<Map<String, Object>> connectedApps = new ArrayList<>(
+                connectedAccountRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(account -> {
+                    Map<String, Object> map = new LinkedHashMap<>();
+                    map.put("provider", account.getProvider());
+                    map.put("account", account.getAccountEmail());
+                    map.put("googleCalendar", account.getCalendarLevel());
+                    map.put("gmail", account.getGmailLevel());
+                    map.put("needsReconnect", account.isNeedsReconnect());
+                    map.put("connectedAt", account.getCreatedAt());
+                    return map;
+                }).toList());
+        Map<String, Object> befree = befreeConnectionService.exportForUser(userId);
+        if (befree != null) {
+            connectedApps.add(befree);
+        }
+        Map<String, Object> notion = notionConnectionService.exportForUser(userId);
+        if (notion != null) {
+            connectedApps.add(notion);
+        }
+        export.put("connectedApps", connectedApps);
+
+        // What the assistant proposed to do outside Beyou, with the full text of each
+        // proposal and the answer it got. A mail it drafted in the person's name is theirs.
+        export.put("assistantProposals", approvalService.exportForUser(userId));
+
+        // The assistant's own check of new mail and the calendar: whether it is on and when
+        // it last ran. What it wrote is in agentChats, in the conversation it writes into.
+        export.put("assistantOwnCheck", agentHomeService.exportForUser(userId));
+
+        // The phones that asked for the assistant's notifications. The token that reaches a
+        // phone is left out: it is a way to send to it and says nothing about the person.
+        export.put("pushDevices", pushService.exportForUser(userId));
+
         // Say out loud what a reader will not find here, so the file can be trusted
         // as a whole rather than spot-checked. Deletion takes these too.
         Map<String, Object> omitted = new LinkedHashMap<>();
@@ -319,6 +396,10 @@ public class UserExportService {
                 + "you added as notebook sources. It is a copy of documents you already have, and a "
                 + "book's worth of it per source would bury the rest of this file; the sources "
                 + "themselves are listed under notebook.sources.");
+        omitted.put("notebookBookFiles", "The PDF files Beyou keeps so you can read your books in "
+                + "the notebook. They are copies of files you uploaded and already have, and a book "
+                + "can run to 60 MB; notebook.sources says which sources have one (hasFile) and how "
+                + "big it is, and your highlights in them are under notebook.bookHighlights.");
         omitted.put("xpHistory", "The day-by-day XP ledger behind the progress chart. The "
                 + "totals it adds up to are in every progress field above, and the app's XP "
                 + "chart reads the daily breakdown a year at a time. A row per thing that earns "
@@ -327,12 +408,82 @@ public class UserExportService {
                 + "stored: each open recomputes them from your habits, goals and check-ins, "
                 + "which are all in this file. The generated lines that sat beside them are "
                 + "under dailyBriefings.");
-        omitted.put("credentials", "Password hash, refresh tokens, and any pending "
-                + "verification, reset or account-deletion codes. Nothing here is useful to "
-                + "you and all of it is dangerous in a file.");
+        omitted.put("credentials", "Password hash, refresh tokens, any pending "
+                + "verification, reset or account-deletion codes, and the encrypted access "
+                + "Google or beFree gave Beyou for a connected account, with the short-lived "
+                + "ticket of a connection in progress. Nothing here is useful to you and all of it is "
+                + "dangerous in a file.");
         export.put("notIncluded", omitted);
 
         return export;
+    }
+
+    /**
+     * Second Brain's six tables. The questions travel with their answers, closed ones
+     * included, and so does one still waiting in line to be asked: an answer is something the
+     * person wrote, and a question about them is theirs to see. The notes travel with the name
+     * of the thing they are about, which is all that is left of it once it was deleted.
+     * {@code insight} is null for an account that never generated one, and {@code sources}
+     * lists all six switches with the value in effect, so the file says what Second Brain was
+     * allowed to read even where the person never touched a switch. {@code weeklyReviews} is
+     * every stored review as the page shows it.
+     */
+    private Map<String, Object> secondBrain(UUID userId) {
+        Map<String, Object> secondBrain = new LinkedHashMap<>();
+        secondBrain.put("facts", secondBrainFactRepository.findByUserIdOrderByCreatedAtAscIdAsc(userId)
+                .stream().map(f -> {
+                    Map<String, Object> map = new LinkedHashMap<>();
+                    map.put("id", f.getId());
+                    map.put("kind", f.getKind());
+                    map.put("text", f.getText());
+                    map.put("origin", f.getOrigin());
+                    map.put("createdAt", f.getCreatedAt());
+                    map.put("updatedAt", f.getUpdatedAt());
+                    return map;
+                }).toList());
+        secondBrain.put("questions", secondBrainQuestionRepository.findByUserIdOrderByCreatedAtAscIdAsc(userId)
+                .stream().map(q -> {
+                    Map<String, Object> map = new LinkedHashMap<>();
+                    map.put("id", q.getId());
+                    map.put("kind", q.getKind());
+                    map.put("text", q.getText());
+                    map.put("status", q.getStatus());
+                    map.put("answer", q.getAnswer());
+                    map.put("createdAt", q.getCreatedAt());
+                    map.put("answeredAt", q.getAnsweredAt());
+                    return map;
+                }).toList());
+        secondBrain.put("notes", secondBrainNoteRepository.findByUserIdOrderByCreatedAtAscIdAsc(userId)
+                .stream().map(n -> {
+                    Map<String, Object> map = new LinkedHashMap<>();
+                    map.put("subjectType", n.getSubjectType());
+                    map.put("subjectName", n.getSubjectName());
+                    map.put("formerType", n.getFormerType());
+                    map.put("text", n.getText());
+                    map.put("origin", n.getOrigin());
+                    map.put("createdAt", n.getCreatedAt());
+                    map.put("updatedAt", n.getUpdatedAt());
+                    return map;
+                }).toList());
+        secondBrain.put("insight", secondBrainInsightRepository.findById(userId).map(i -> {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("text", i.getText());
+            map.put("verdict", i.getVerdict());
+            map.put("generatedAt", i.getGeneratedAt());
+            return map;
+        }).orElse(null));
+        secondBrain.put("sources", secondBrainStore.effectiveSources(userId).entrySet().stream().map(e -> {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("source", e.getKey());
+            map.put("enabled", e.getValue());
+            return map;
+        }).toList());
+        // Every weekly review as the page shows it, oldest first: the week's numbers as they
+        // stood, the paragraph written over them, and what the person said they wanted next.
+        // Assembled by the reviews' own bean, which is the one that knows how the stored
+        // numbers read back.
+        secondBrain.put("weeklyReviews", secondBrainReviews.exportForUser(userId));
+        return secondBrain;
     }
 
     /**
@@ -461,7 +612,19 @@ public class UserExportService {
         // A LIST routine has no times, so its order is the only thing saying which item comes
         // first. A DAILY one orders by time and carries the number along anyway.
         map.put("orderIndex", group.getOrderIndex());
+        map.put("days", itemDays(group));
         return map;
+    }
+
+    /**
+     * The weekdays an item is limited to, in week order. Empty when it runs every day its
+     * routine does, which is the default and what every item written before V43 has.
+     */
+    private static List<String> itemDays(ItemGroup group) {
+        if (group.getDays() == null || group.getDays().isEmpty()) {
+            return List.of();
+        }
+        return EnumSet.copyOf(group.getDays()).stream().map(Enum::name).toList();
     }
 
     private Map<String, Object> taskGroup(TaskGroup group) {
@@ -471,6 +634,7 @@ public class UserExportService {
         map.put("startTime", group.getStartTime());
         map.put("endTime", group.getEndTime());
         map.put("orderIndex", group.getOrderIndex());
+        map.put("days", itemDays(group));
         return map;
     }
 
@@ -591,6 +755,7 @@ public class UserExportService {
             // The study room's setup, which the person wrote or chose.
             map.put("studyGoal", p.getStudyGoal());
             map.put("studyScope", p.getStudyScope());
+            map.put("archivedAt", p.getArchivedAt());
             map.put("updatedAt", p.getUpdatedAt());
             return map;
         }).toList());
@@ -617,11 +782,35 @@ public class UserExportService {
         notebook.put("board", board(userId));
         notebook.put("sources", notebookSourceRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(s -> {
             Map<String, Object> map = new LinkedHashMap<>();
+            // The id is what bookHighlights points at.
+            map.put("id", s.getId());
             map.put("pageId", s.getPageId());
             map.put("kind", s.getKind());
             map.put("title", s.getTitle());
             map.put("url", s.getUrl());
+            // Whether Beyou keeps the PDF for the reader, and where the person stopped in it. The
+            // book itself stays out, like the text read from it: it is a copy of a file they have.
+            map.put("hasFile", s.hasFile());
+            map.put("fileSize", s.getFileSize());
+            map.put("readingPage", s.getReadingPage());
             map.put("addedAt", s.getCreatedAt());
+            return map;
+        }).toList());
+        // What the person marked in their books and the notes they wrote on it.
+        notebook.put("bookHighlights", notebookBookHighlightRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(h -> {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("id", h.getId());
+            map.put("sourceId", h.getSourceId());
+            map.put("pageNumber", h.getPageNumber());
+            map.put("quote", h.getQuote());
+            // The words either side of the quote, which pin it down on the page.
+            map.put("prefix", h.getPrefix());
+            map.put("suffix", h.getSuffix());
+            map.put("color", h.getColor());
+            map.put("note", h.getNote());
+            map.put("rects", bookHighlightService.rects(h.getRects()));
+            map.put("createdAt", h.getCreatedAt());
+            map.put("updatedAt", h.getUpdatedAt());
             return map;
         }).toList());
         notebook.put("studyChats", notebookChatMessageRepository.findByUserIdOrderByCreatedAtAsc(userId).stream().map(m -> {
@@ -631,6 +820,8 @@ public class UserExportService {
             map.put("content", m.getContent());
             // A picture the tutor drew with an answer, as the spec the app draws it from.
             map.put("diagram", DiagramJson.read(m.getDiagram()).orElse(null));
+            // The book passage a question was asked about, or null.
+            map.put("passage", beyou.beyouapp.backend.domain.notebook.study.PassageJson.read(m.getPassage()).orElse(null));
             map.put("at", m.getCreatedAt());
             return map;
         }).toList());
@@ -824,8 +1015,9 @@ public class UserExportService {
      * <p>The provider's subject goes in. It is how that provider names this person, which
      * makes it personal data under the same rule as an email address, and it is not a
      * credential: signing in still takes a token the provider signs. Leaving it out would hide
-     * the one value that says which account at the provider is linked. No token of any kind is
-     * stored here, so none can leave.
+     * the one value that says which account at the provider is linked. The one token this table
+     * can hold, the provider refresh token Sign in with Apple leaves for revocation, is not
+     * in the map below and must stay out of it.
      */
     private List<Map<String, Object>> linkedSignIns(UUID userId) {
         return federatedIdentityRepository.findAllByUserId(userId).stream().map(f -> {

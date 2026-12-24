@@ -11,6 +11,16 @@ GOOGLE_CLIENT_SECRET=
 # Add the Android/iOS OAuth client ids here once provisioned.
 GOOGLE_MOBILE_AUDIENCES=
 
+# Sign in with Apple (iOS). Accepted audiences for Apple identity tokens, comma-separated;
+# defaults to the iOS bundle id com.beyou.mobile.
+# APPLE_AUDIENCES=com.beyou.mobile
+# Optional "Sign in with Apple" key (.p8), so deleting an account revokes its Apple link
+# (App Store guideline 5.1.1(v)). Leave blank to skip revocation; it is logged per account.
+# APPLE_PRIVATE_KEY is the PEM text, with "\n" for the newlines when it has to fit one line.
+APPLE_TEAM_ID=
+APPLE_KEY_ID=
+APPLE_PRIVATE_KEY=
+
 # Federated sign-in (OIDC) beyond Google. Leave the issuer or the client id blank and the
 # provider does not exist: no login button, and its routes answer OIDC_PROVIDER_UNKNOWN.
 # Keep TRUST_EMAIL_VERIFIED false unless you trust that issuer's word on e-mail addresses;
@@ -47,27 +57,25 @@ PASSWORD_RESET_COOLDOWN_MINUTES=5
 ACCOUNT_DELETION_CODE_TTL_MINUTES=15
 ACCOUNT_DELETION_COOLDOWN_SECONDS=60
 
-# The assistant's model fallback chain, tried left to right. The values below are
-# the local ones — the whole chain. Production overrides them in application-prod.yaml
-# (mistral,gemini, with glm,deepseek blocked): the two Chinese providers have no EU
-# adequacy decision and the assistant carries whatever a person typed.
+# The one LLM endpoint behind the assistant, onboarding, the study notebook and the
+# briefing prose. Any OpenAI-compatible server works: a gateway such as OmniRoute, or a
+# provider's own API. Which provider answers, and what happens when one fails, is
+# decided by that gateway. The app keeps no provider list.
 #
-# The chain needs at least one provider with a key or the app refuses to boot, so
-# prod needs MISTRAL_API_KEY or GEMINI_API_KEY.
-LLM_CHAIN_ORDER=mistral,gemini,glm,nvidia,deepseek
-LLM_CHAIN_BLOCKED=
-MISTRAL_API_KEY=
-GEMINI_API_KEY=
-GLM_API_KEY=
-NVIDIA_API_KEY=
-# Optional model overrides: MISTRAL_MODEL, GEMINI_MODEL, GLM_MODEL, NVIDIA_MODEL
-# Optional cooldowns (seconds): LLM_COOLDOWN_RATELIMIT=300, LLM_COOLDOWN_ERROR=30
+# Leave them empty and the app still boots; the AI features answer as unavailable.
+# Whoever fills these in for production chooses where a person's messages are sent,
+# so the providers behind the URL have to match what the privacy policy says.
+LLM_BASE_URL=
+LLM_API_KEY=
+LLM_MODEL=
 
-# Study notebook embeddings. They reuse MISTRAL_API_KEY with mistral-embed unless
+# Study notebook embeddings. They use MISTRAL_API_KEY with mistral-embed unless
 # overridden, and with no key at all the notebook falls back to full-text search.
-# Left as comments on purpose: an empty NOTEBOOK_EMBEDDING_API_KEY= line would
+# Embeddings are the only thing that reads MISTRAL_API_KEY. The three overrides are
+# left as comments on purpose: an empty NOTEBOOK_EMBEDDING_API_KEY= line would
 # override that fallback with an empty key. Pick the model once. Stored vectors
 # only compare with vectors from the same model.
+MISTRAL_API_KEY=
 # NOTEBOOK_EMBEDDING_API_KEY=
 # NOTEBOOK_EMBEDDING_BASE_URL=https://api.mistral.ai/v1
 # NOTEBOOK_EMBEDDING_MODEL=mistral-embed
@@ -89,6 +97,8 @@ NOTEBOOK_DISCOVERY_GEMINI_API_KEY=
 # How long a signed profile-photo URL stays loadable, in minutes. The URL is the
 # only proof GET /user/photo/{id} gets, so it expires.
 PHOTO_URL_TTL_MINUTES=720
+# How long a signed book link of the notebook reader stays usable (minutes).
+BOOK_URL_TTL_MINUTES=720
 
 # Docs Import
 DOCS_IMPORT_REPO_OWNER=AndDev741
@@ -152,6 +162,77 @@ ENGAGEMENT_NUDGES_ENABLED=false
 # Leave the heartbeat blank to disable it; with it set, expect a check-in every five minutes.
 CALENDAR_REMINDER_EMAILS_ENABLED=true
 REMINDER_HEARTBEAT_URL=
+
+# Second Brain's daily pass. Once a day, at the local hour below in each account's own
+# timezone, it writes the closed week's review and asks about what the person is drifting
+# from, for the accounts that use the Second Brain page. It mails only the accounts that
+# turned Second Brain mail on in their settings (off by default), one mail a day at most.
+# ON by default; set false as an incident switch. With it off the page still writes the
+# review and asks its questions when the person opens it.
+# The hour is 0 to 23. Keep it clear of the snapshot job (hours 0, 2 and 3), which writes
+# what this pass reads, and of the nudge pass at 19.
+# Leave the heartbeat blank to disable it; with it set, expect a check-in every hour
+# (monitor interval 5400s, like the snapshot job).
+SECOND_BRAIN_COACH_ENABLED=true
+SECOND_BRAIN_COACH_LOCAL_HOUR=8
+SECOND_BRAIN_COACH_HEARTBEAT_URL=
+
+# --- Outside apps: Google Calendar and Gmail for the assistant ---
+# The assistant can read a person's Google Calendar and Gmail once they connect their Google
+# account on the Assistant page. It uses GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET above and the
+# same return address as "Sign in with Google" (FRONTEND_URL), so nothing new is registered at
+# Google. What you do have to do once, in the Google Cloud project of that client id:
+#   1. APIs & Services > Library: enable "Google Calendar API" and "Gmail API".
+#   2. OAuth consent screen > Data access: add the scopes calendar.events,
+#      calendar.events.readonly, gmail.readonly and gmail.send.
+# Until Google has reviewed the app, people see an "unverified app" screen and at most 100
+# accounts can connect. While an API is still off the assistant says so in plain words.
+# Set false to hide the whole feature; what people connected stays stored.
+CONNECTIONS_GOOGLE_ENABLED=true
+# 32 random bytes in base64 (`openssl rand -base64 32`): the key the Google refresh tokens are
+# encrypted with at rest. Blank: the key is derived from TOKEN_SECRET, so rotating TOKEN_SECRET
+# makes everybody connect Google again. Setting or changing this later has the same effect.
+CONNECTIONS_TOKEN_KEY=
+# Never set outside tests: swaps Google for an in-memory stand-in. Prod refuses to start with it.
+# CONNECTIONS_GOOGLE_FAKE=false
+# beFree (a separate finance ledger that speaks MCP) as a connected app for an ADMIN account.
+# Blank: the feature does not exist. Set it to beFree's address and add this server's
+# FRONTEND_URL, exactly as written above, to BEFREE_OAUTH_ALLOWED_REDIRECT_URIS on beFree's
+# side. The assistant then reads the ledger and proposes changes that wait for an approval.
+BEFREE_URL=
+# Only ADMIN accounts are shown beFree. Leave it on anywhere real.
+# CONNECTIONS_BEFREE_ADMINS_ONLY=true
+# Never set outside tests: swaps beFree for an in-memory stand-in. Prod refuses to start with it.
+# CONNECTIONS_BEFREE_FAKE=false
+# Notion as a connected app, through Notion's hosted MCP server. On by default for ADMIN
+# accounts and needs no setup at Notion: this server registers itself there the first time
+# somebody connects, returning to FRONTEND_URL. Set NOTION_MCP_URL to an empty value to switch
+# the feature off.
+# NOTION_MCP_URL=https://mcp.notion.com
+# Only ADMIN accounts are shown Notion until it is opened to everybody.
+# CONNECTIONS_NOTION_ADMINS_ONLY=true
+# Never set outside tests: swaps Notion for an in-memory stand-in. Prod refuses to start with it.
+# CONNECTIONS_NOTION_FAKE=false
+
+# Phone notifications for the assistant, through Firebase Cloud Messaging. The value is the
+# service account document from the Firebase console (Project settings, Service accounts,
+# Generate new private key): the JSON itself on one line, or its Base64. Empty: no push.
+# FCM_SERVICE_ACCOUNT_JSON=
+# Reminding a phone of proposals that wait: the switch, how long one waits first, and the
+# pause between two reminders to one account.
+# PUSH_REMINDER_ENABLED=true
+# PUSH_REMINDER_AFTER_MINUTES=15
+# PUSH_REMINDER_COOL_DOWN_MINUTES=180
+# Never set outside tests: swaps Firebase for an in-memory stand-in. Prod refuses to start with it.
+# PUSH_FAKE=false
+
+# The assistant's own check. For an account that switched it on, once a day at the local hour
+# below, it reads new mail and the next three days of Google Calendar next to the Beyou routine
+# and writes a note in the "Assistant updates" conversation only when something deserves it.
+# Anything it wants to do waits for the person's approval. ON by default; false is an incident
+# switch for the scheduled run ("Run now" on the page keeps working). Hour is 0 to 23.
+AGENT_PASS_ENABLED=true
+AGENT_PASS_LOCAL_HOUR=7
 
 # Spring Profile (dev or prod)
 SPRING_PROFILES_ACTIVE=dev

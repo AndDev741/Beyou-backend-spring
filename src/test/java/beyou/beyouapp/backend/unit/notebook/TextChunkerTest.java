@@ -44,4 +44,17 @@ class TextChunkerTest {
 
         assertThat(chunks.get(0).content()).isEqualTo("A line broken by the PDF layout.");
     }
+
+    /** Completing a book appends after the chunks it has: ordinals go on from there, within the cap left. */
+    @Test
+    void chunksCanContinueFromAnOrdinalWithinTheRoomLeft() {
+        List<PageText> pages = List.of(new PageText(801, "Page eight hundred and one."),
+                new PageText(802, "Page eight hundred and two."), new PageText(803, "Page eight hundred and three."));
+
+        List<Chunk> chunks = TextChunker.chunk(pages, 2081, 2);
+
+        assertThat(chunks).extracting(Chunk::ordinal).containsExactly(2081, 2082);
+        assertThat(chunks).extracting(Chunk::pageNumber).containsExactly(801, 802);
+        assertThat(TextChunker.chunk(pages, 10, 0)).isEmpty();
+    }
 }

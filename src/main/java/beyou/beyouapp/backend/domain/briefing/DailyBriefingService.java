@@ -20,8 +20,10 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import beyou.beyouapp.backend.domain.briefing.dto.BriefingNarrative;
+import beyou.beyouapp.backend.domain.briefing.dto.BriefingSecondBrain;
 import beyou.beyouapp.backend.domain.briefing.dto.DailyBriefingResponseDTO;
 import beyou.beyouapp.backend.domain.common.UserDateResolver;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainService;
 import beyou.beyouapp.backend.user.User;
 import jakarta.annotation.PreDestroy;
 import beyou.beyouapp.backend.monitoring.UserContextLogFilter;
@@ -32,7 +34,7 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>The shape of this class is one decision. The facts cost about ten indexed queries, flat
  * in the size of the routine (pinned by DailyBriefingServiceIT), and the user can change them
- * from inside the dialog, so they are recomputed on every call and never cached. The prose costs an LLM call against a free-tier chain, and nothing the
+ * from inside the dialog, so they are recomputed on every call and never cached. The prose costs an LLM call against free-tier quota, and nothing the
  * user does during the day makes yesterday's recap wrong enough to pay for again, so it is
  * generated once and read from the row afterwards.
  *
@@ -94,6 +96,7 @@ public class DailyBriefingService {
     private final DailyBriefingNarrator narrator;
     private final DailyBriefingWrites writes;
     private final DailyBriefingRepository repository;
+    private final SecondBrainService secondBrainService;
 
     /**
      * Narrations currently running, keyed by briefing row.
@@ -125,11 +128,13 @@ public class DailyBriefingService {
                                 DailyBriefingNarrator narrator,
                                 DailyBriefingWrites writes,
                                 DailyBriefingRepository repository,
+                                SecondBrainService secondBrainService,
                                 @Value("${briefing.narration-enabled:true}") boolean narrationEnabled) {
         this.factsBuilder = factsBuilder;
         this.narrator = narrator;
         this.writes = writes;
         this.repository = repository;
+        this.secondBrainService = secondBrainService;
         this.narrationEnabled = narrationEnabled;
     }
 
@@ -148,10 +153,11 @@ public class DailyBriefingService {
      */
     public DailyBriefingResponseDTO briefingFor(User user, LocalDate date) {
         DailyBriefingFactsBuilder.Facts facts = factsBuilder.build(user, date);
+        BriefingSecondBrain secondBrain = secondBrainFor(user, date);
 
         DailyBriefingResponseDTO withoutNarrative = new DailyBriefingResponseDTO(
                 date, facts.yesterday(), facts.today(),
-                BriefingNarrative.absent(NarrativeStatus.UNAVAILABLE), null);
+                BriefingNarrative.absent(NarrativeStatus.UNAVAILABLE), null, secondBrain);
 
         // Nothing open, nothing scheduled, no open goal and no deadline. There is no row
         // to create and certainly no model call to pay for: a dialog that greets somebody
@@ -161,10 +167,31 @@ public class DailyBriefingService {
         }
 
         DailyBriefing row = writes.findOrCreate(user, date);
-        BriefingNarrative narrative = resolveNarrative(user, row, facts);
+        // The row is still needed with nothing to narrate: it is what "seen" is written on.
+        BriefingNarrative narrative = withoutNarrative.worthNarrating()
+                ? resolveNarrative(user, row, facts)
+                : BriefingNarrative.absent(NarrativeStatus.UNAVAILABLE);
 
         return new DailyBriefingResponseDTO(
-                date, facts.yesterday(), facts.today(), narrative, row.getSeenAt());
+                date, facts.yesterday(), facts.today(), narrative, row.getSeenAt(), secondBrain);
+    }
+
+    /**
+     * The Second Brain section, or null. Read like the facts, on every call and never stored:
+     * answering a drift question on the page has to clear it from the dialog.
+     *
+     * <p>A failure here costs the section and nothing else. The morning dialog answers
+     * whatever happens around it, and a page somebody may never have opened is not allowed to
+     * be the reason it does not. The read runs in its own read-only transaction, which has
+     * ended by the time the exception arrives, so there is nothing to clean up.
+     */
+    private BriefingSecondBrain secondBrainFor(User user, LocalDate date) {
+        try {
+            return secondBrainService.forBriefing(user, date);
+        } catch (RuntimeException e) {
+            log.warn("Second Brain section left out of the briefing for user {}: {}", user.getId(), e.getMessage());
+            return null;
+        }
     }
 
     /**
@@ -175,7 +202,7 @@ public class DailyBriefingService {
      * trap. The first request stops waiting at eight seconds and the call carries on and
      * stores itself, which was meant to be found "on the next open". There is no next open:
      * the dialog shows once a day. In production every narration for weeks landed READY in
-     * the row and none of them reached a screen, because the free chain answers in more than
+     * the row and none of them reached a screen, because the free tiers answer in more than
      * eight seconds and the skeleton was never asked to look again.
      *
      * <p>Read only. It never starts a narration, never recomputes the facts, and so it sits in
@@ -259,9 +286,9 @@ public class DailyBriefingService {
         if (isReady(row)) {
             return readStored(row);
         }
-        // UNAVAILABLE is not retried for the rest of the day. A chain in cooldown refuses
-        // the retry too, and the panel reads identically either way — so a retry spends a
-        // request to change nothing the user can see.
+        // UNAVAILABLE is not retried for the rest of the day. The panel reads identically
+        // with or without the prose, so a retry spends a request to change nothing the
+        // user can see.
         if (row.getNarrativeStatus() == NarrativeStatus.UNAVAILABLE || !narrationEnabled) {
             return BriefingNarrative.absent(row.getNarrativeStatus());
         }

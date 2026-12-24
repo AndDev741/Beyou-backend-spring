@@ -18,7 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  *
  * <p>Exists because the deletion tests used to seed only what existed when they were written.
  * Every table added after that (mood, focus, the whole notebook, federated sign-ins, the
- * briefing, calendar tasks, quick notes) cascades from {@code users} in its migration, and two of those migrations say a
+ * briefing, calendar tasks, quick notes, Second Brain and its notes, book highlights) cascades from {@code users} in its migration, and two of those migrations say a
  * deletion test proves it. None did. A cascade nobody exercises is a comment, so both deletion
  * tests now seed a row here per table and check every one is gone.
  *
@@ -44,7 +44,32 @@ public final class UserOwnedRows {
             "daily_briefing", "notebook_pages", "notebook_board_nodes", "notebook_board_edges",
             "notebook_cards", "notebook_card_reviews", "notebook_sources", "notebook_source_chunks",
             "notebook_study_outputs", "notebook_chat_messages", "notebook_roadmap_drafts",
-            "study_cycles", "study_sessions", "calendar_tasks", "quick_notes");
+            "study_cycles", "study_sessions", "calendar_tasks", "quick_notes",
+            "second_brain_sources", "second_brain_facts", "second_brain_questions", "second_brain_insights",
+            "second_brain_notes", "second_brain_weekly_reviews", "notebook_book_highlights",
+            "connected_accounts", "connection_tickets", "agent_approvals", "agent_proactive",
+            "befree_connections", "notion_connections", "push_devices");
+
+    /** The Monday of the seeded weekly review. */
+    public static final LocalDate WEEKLY_REVIEW_WEEK = LocalDate.of(2026, 11, 23);
+
+    /**
+     * What a review keeps in its {@code facts} column, written the way the server writes it:
+     * the numbers the clients read, then the two server-only components.
+     */
+    private static final String WEEKLY_REVIEW_FACTS = """
+            {"routine":{"asked":7,"checked":5,"skipped":1,"percent":83,"previousPercent":null,
+              "days":[{"date":"2026-11-23","asked":1,"checked":1,"skipped":0},
+                      {"date":"2026-11-24","asked":1,"checked":1,"skipped":0},
+                      {"date":"2026-11-25","asked":1,"checked":1,"skipped":0},
+                      {"date":"2026-11-26","asked":1,"checked":0,"skipped":1},
+                      {"date":"2026-11-27","asked":1,"checked":1,"skipped":0},
+                      {"date":"2026-11-28","asked":1,"checked":0,"skipped":0},
+                      {"date":"2026-11-29","asked":1,"checked":1,"skipped":0}],
+              "slipping":[],"steady":[],"recovered":[],"newlySlipping":[]},
+             "goals":{"completed":[{"name":"Run 5k"}],"moved":[],"behind":[]},
+             "areas":[],"mood":null,"steadyCount":0,"goalValues":{}}
+            """;
 
     /** What the export assertions need to find again. */
     public record Seeded(UUID topicId, UUID pageId, UUID sectionNodeId, UUID pageNodeId, UUID cardId,
@@ -141,6 +166,13 @@ public final class UserOwnedRows {
                 sourceId, userId, pageId, now, now);
         jdbc.update("INSERT INTO notebook_source_chunks (id, source_id, user_id, ordinal, content) "
                 + "VALUES (?, ?, ?, 0, 'the text of the class notes')", UUID.randomUUID(), sourceId, userId);
+        // A highlight in a book (V48). Its source here is pasted text, which the service would
+        // refuse, but the deletion and export questions only care that the row exists.
+        jdbc.update("INSERT INTO notebook_book_highlights (id, user_id, source_id, page_number, rects, quote, "
+                + "prefix, suffix, color, note, created_at, updated_at) VALUES (?, ?, ?, 3, "
+                + "'[{\"x\":0.1,\"y\":0.2,\"w\":0.5,\"h\":0.03}]', 'estar is for states', 'remember: ', "
+                + "' and ser for essence', 'GREEN', 'remember this one', ?, ?)",
+                UUID.randomUUID(), userId, sourceId, now, now);
         jdbc.update("INSERT INTO notebook_study_outputs (id, user_id, page_id, kind, title, content, score, "
                 + "total, created_at) VALUES (?, ?, ?, 'QUIZ', 'Verbs quiz', '{\"questions\":[]}', 4, 5, ?)",
                 UUID.randomUUID(), userId, pageId, now);
@@ -214,6 +246,71 @@ public final class UserOwnedRows {
                 + "created_at, updated_at) VALUES (?, ?, 'call the plumber', 'YELLOW', -40, 900, 0, ?, "
                 + "(SELECT id FROM tasks WHERE user_id = ? ORDER BY id LIMIT 1), ?, ?)",
                 UUID.randomUUID(), userId, now, userId, now, now);
+
+        // Second Brain (V45): a switch turned on, a typed fact, an answered question and the
+        // overview. The switch and the overview are one row per account, so a later copy for
+        // the same account leaves them as they are.
+        jdbc.update("INSERT INTO second_brain_sources (user_id, source, enabled, updated_at) "
+                + "VALUES (?, 'IDEAS', true, ?) ON CONFLICT DO NOTHING", userId, now);
+        jdbc.update("INSERT INTO second_brain_facts (id, user_id, kind, text, origin, created_at, updated_at) "
+                + "VALUES (?, ?, 'OBJECTIVE', 'Run a half marathon by June', 'USER', ?, ?)",
+                UUID.randomUUID(), userId, now, now);
+        jdbc.update("INSERT INTO second_brain_questions (id, user_id, kind, text, status, answer, created_at, "
+                + "answered_at) VALUES (?, ?, 'FOLLOW_UP', 'What is the half marathon for?', 'ANSWERED', "
+                + "'To prove I can', ?, ?)", UUID.randomUUID(), userId, now, now);
+        jdbc.update("INSERT INTO second_brain_insights (user_id, text, verdict, generated_at) "
+                + "VALUES (?, 'Your mornings hold.', 'ON_COURSE', ?) ON CONFLICT DO NOTHING", userId, now);
+        // Second Brain notes (V47): one on the habit, and one a deleted routine left behind.
+        jdbc.update("INSERT INTO second_brain_notes (id, user_id, subject_type, subject_id, subject_name, text, "
+                + "origin, created_at, updated_at) VALUES (?, ?, 'HABIT', ?, 'Drink water', "
+                + "'Started after a summer of headaches', 'ANSWER', ?, ?)",
+                UUID.randomUUID(), userId, habitId, now, now);
+        jdbc.update("INSERT INTO second_brain_notes (id, user_id, subject_type, subject_name, former_type, text, "
+                + "origin, created_at, updated_at) VALUES (?, ?, 'LOOSE', 'Evening walk', 'ROUTINE', "
+                + "'Stopped when the days got short', 'ASSISTANT', ?, ?)",
+                UUID.randomUUID(), userId, now, now);
+
+        // Second Brain weekly review (V49): one closed week with its numbers, its paragraph and
+        // the intention the person left on it. One per account and week, so a later copy for
+        // the same account leaves it as it is. The switch for its mail was turned on.
+        jdbc.update("INSERT INTO second_brain_weekly_reviews (id, user_id, week_start, facts, text, intention, "
+                + "seen_at, created_at) VALUES (?, ?, ?, ?, 'A steady week.', 'Train on Tuesday instead', ?, ?) "
+                + "ON CONFLICT DO NOTHING", UUID.randomUUID(), userId, WEEKLY_REVIEW_WEEK, WEEKLY_REVIEW_FACTS,
+                now, now);
+        jdbc.update("UPDATE notification_preferences SET second_brain_email = true WHERE user_id = ?", userId);
+
+        // Outside apps (V50): a connected Google account, a connection left half way, something
+        // the assistant proposed and is waiting on, and its own check switched on. The account
+        // and the switch are one row per person, so a later copy leaves them as they are.
+        jdbc.update("INSERT INTO connected_accounts (id, user_id, provider, account_email, refresh_token_enc, "
+                + "granted_scopes, calendar_level, gmail_level, needs_reconnect, created_at, updated_at) "
+                + "VALUES (?, ?, 'GOOGLE', 'person@example.com', 'v1:not-a-real-token', "
+                + "'https://www.googleapis.com/auth/calendar.events', 'ACT', 'OFF', false, ?, ?) "
+                + "ON CONFLICT DO NOTHING", UUID.randomUUID(), userId, now, now);
+        jdbc.update("INSERT INTO connection_tickets (id, user_id, ticket_hash, client, calendar_level, "
+                + "gmail_level, expires_at, created_at) VALUES (?, ?, ?, 'WEB', 'READ', 'OFF', ?, ?)",
+                UUID.randomUUID(), userId, UUID.randomUUID().toString(), now, now);
+        jdbc.update("INSERT INTO agent_approvals (id, user_id, kind, status, title, detail, reason, origin, "
+                + "created_at, expires_at) VALUES (?, ?, 'GOOGLE_CALENDAR_EVENT', 'PENDING', 'Dentist', "
+                + "'{\"title\":\"Dentist\",\"date\":\"2026-12-14\",\"start\":\"18:00\",\"end\":\"19:00\"}', "
+                + "'You said the check-up is on Monday', 'CHAT', ?, ?)",
+                UUID.randomUUID(), userId, now, now);
+        jdbc.update("INSERT INTO agent_proactive (user_id, enabled, unread, created_at, updated_at) "
+                + "VALUES (?, true, false, ?, ?) ON CONFLICT DO NOTHING", userId, now, now);
+        // beFree, connected: one row per person, with a grant that lets the assistant change the ledger.
+        jdbc.update("INSERT INTO befree_connections (user_id, client_id, level, write_granted, "
+                + "refresh_token_enc, needs_reconnect, connected_at, created_at, updated_at) "
+                + "VALUES (?, 'client_seeded', 'ACT', true, 'v1:not-a-real-token', false, ?, ?, ?) "
+                + "ON CONFLICT DO NOTHING", userId, now, now, now);
+        // Notion, connected to a workspace.
+        jdbc.update("INSERT INTO notion_connections (user_id, client_id, level, write_granted, workspace_name, "
+                + "refresh_token_enc, needs_reconnect, connected_at, created_at, updated_at) "
+                + "VALUES (?, 'client_seeded', 'READ', true, 'Seeded workspace', 'v1:not-a-real-token', false, ?, ?, ?) "
+                + "ON CONFLICT DO NOTHING", userId, now, now, now);
+        // A phone that asked for the assistant's notifications.
+        jdbc.update("INSERT INTO push_devices (id, user_id, token, platform, created_at, last_seen_at) "
+                + "VALUES (?, ?, ?, 'ANDROID', ?, ?)", UUID.randomUUID(), userId, "seeded-" + UUID.randomUUID(),
+                now, now);
 
         return new Seeded(topicId, pageId, sectionNodeId, pageNodeId, cardId, itemGroupId, day);
     }

@@ -169,7 +169,7 @@ class UserExportQueryCountTest extends AbstractIntegrationTest {
         for (int i = 0; i < n; i++) {
             UUID chatId = chatService.createChat("chat-" + i, userId).id();
             agentMessageService.recordTurn(chatId, "question " + i,
-                    List.of(AgentSegment.text("answer " + i)), "test-provider");
+                    List.of(AgentSegment.text("answer " + i)));
         }
         for (int i = 0; i < n; i++) {
             chatService.createChat("never used " + i, userId);
@@ -199,7 +199,7 @@ class UserExportQueryCountTest extends AbstractIntegrationTest {
                     "routine-" + i, "lucide:sun", RoutineType.DAILY,
                     List.of(new RoutineSectionRequestDTO(null, "section", "lucide:sunrise",
                             LocalTime.of(7, 0), LocalTime.of(8, 0), List.of(),
-                            List.of(new HabitGroupDTO(null, habitId, LocalTime.of(7, 0), LocalTime.of(7, 10), null)),
+                            List.of(new HabitGroupDTO(null, habitId, LocalTime.of(7, 0), LocalTime.of(7, 10), null, null)),
                             false)), List.of()),
                     userId);
         }
@@ -246,6 +246,11 @@ class UserExportQueryCountTest extends AbstractIntegrationTest {
         assertThat((List<?>) export.get("engagementEmailsSent")).hasSize(n);
         assertThat((List<?>) export.get("calendarTasks")).hasSize(n);
         assertThat((List<?>) export.get("quickNotes")).hasSize(2 * n);
+        Map<String, Object> secondBrain = (Map<String, Object>) export.get("secondBrain");
+        assertThat((List<?>) secondBrain.get("facts")).hasSize(n);
+        assertThat((List<?>) secondBrain.get("questions")).hasSize(n);
+        assertThat(secondBrain.get("insight")).isNotNull();
+        assertThat((List<?>) secondBrain.get("sources")).hasSize(6);
         assertThat((List<?>) ((Map<String, Object>) export.get("profile")).get("linkedSignIns")).hasSize(n);
         Map<String, Object> notebook = (Map<String, Object>) export.get("notebook");
         Map<String, Object> board = (Map<String, Object>) notebook.get("board");

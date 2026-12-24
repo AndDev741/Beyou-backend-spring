@@ -117,6 +117,13 @@ monitoring:
   heartbeat:
     snapshot-url: ""
     reminder-url: ""
+    coach-url: ""
+
+# The Second Brain coach pass OFF, so the hourly cron never fires mid-suite and writes reviews
+# or questions into another test's account. The tests drive SecondBrainCoachService directly.
+second-brain:
+  coach:
+    enabled: false
 
 # The reminder mail pass OFF, so the five-minute cron never fires mid-suite. The tests drive
 # CalendarReminderEmailService directly, against a mocked mail sender.
@@ -140,3 +147,34 @@ notebook:
   discovery:
     tavily-api-key: ""
     gemini-api-key: ""
+
+# The LLM endpoint pinned unset, for the same reason as the embeddings above: LLM_BASE_URL
+# and friends exported in a developer's shell would bind through the defaults and let the
+# suite call a real gateway. Tests that need an answer mock ChatModel.
+ai:
+  llm:
+    base-url: ""
+    api-key: ""
+    model: ""
+
+# Google is an in-memory stand-in in tests (FakeGoogleApi); nothing may reach Google from a
+# test run. The scheduled pass is driven by the tests that cover it.
+connections:
+  google:
+    fake: true
+  # No test can reach a real beFree. Administrators only, as in production.
+  befree:
+    fake: true
+  # Nor a real Notion. Administrators only, as in production.
+  notion:
+    fake: true
+
+agent:
+  pass:
+    enabled: false
+
+# No test reaches Firebase. The timer is off: the tests call PushService.remind themselves.
+push:
+  fake: true
+  reminder:
+    enabled: false

@@ -116,7 +116,8 @@ class UserDeletionOrderingUnitTest {
                 new UserMapper(userStreakService, new PhotoUrlSigner("a-token-secret-for-tests", 720)),
                 photoStorageService, eventPublisher,
                 feedbackAttachmentService, userStreakService, passwordResetTokenRepository,
-                mock(beyou.beyouapp.backend.user.verification.EmailVerificationService.class), chatService);
+                mock(beyou.beyouapp.backend.user.verification.EmailVerificationService.class), chatService,
+                mock(beyou.beyouapp.backend.domain.notebook.book.BookFileStore.class));
     }
 
     @AfterEach

@@ -96,6 +96,55 @@ public class SourceChunkStore {
                 CHUNK, sourceId, ordinal - 1, ordinal + 1);
     }
 
+    /** How far a source's chunks go: how many, the last page and the last ordinal (null when none). */
+    public record ChunkState(int count, Integer maxPage, Integer maxOrdinal) {
+    }
+
+    public ChunkState state(UUID sourceId) {
+        return jdbc.queryForObject("SELECT count(*) AS n, max(page_number) AS max_page, max(ordinal) AS max_ordinal "
+                + "FROM notebook_source_chunks WHERE source_id = ?",
+                (rs, i) -> new ChunkState(rs.getInt("n"), (Integer) rs.getObject("max_page"),
+                        (Integer) rs.getObject("max_ordinal")),
+                sourceId);
+    }
+
+    /** A chunk still waiting for its vector. */
+    public record PendingEmbedding(UUID id, String content) {
+    }
+
+    /** Every chunk of the source with no embedding yet, in reading order. */
+    public List<PendingEmbedding> withoutEmbedding(UUID sourceId) {
+        return jdbc.query("SELECT id, content FROM notebook_source_chunks WHERE source_id = ? AND embedding IS NULL "
+                + "ORDER BY ordinal",
+                (rs, i) -> new PendingEmbedding(rs.getObject("id", UUID.class), rs.getString("content")), sourceId);
+    }
+
+    /** Characters of text the source holds across all its chunks. */
+    public int totalChars(UUID sourceId) {
+        Long chars = jdbc.queryForObject("SELECT coalesce(sum(length(content)), 0) FROM notebook_source_chunks "
+                + "WHERE source_id = ?", Long.class, sourceId);
+        return chars == null ? 0 : (int) Math.min(Integer.MAX_VALUE, chars);
+    }
+
+    /** The chunks of one source on pages {@code from}..{@code to}, in reading order. */
+    public List<StoredChunk> byPages(UUID sourceId, int from, int to) {
+        return jdbc.query("SELECT id, source_id, ordinal, page_number, content FROM notebook_source_chunks "
+                + "WHERE source_id = ? AND page_number BETWEEN ? AND ? ORDER BY ordinal",
+                CHUNK, sourceId, from, to);
+    }
+
+    /**
+     * "Search in this book": chunks of one source holding every word of {@code query}, in page
+     * order. AND here, not the OR of {@link #search}: the person typed the words they are looking
+     * for, and a page with only one of them is noise in a list of where they occur.
+     */
+    public List<StoredChunk> searchInSource(UUID sourceId, String query, int limit) {
+        return jdbc.query("SELECT id, source_id, ordinal, page_number, content FROM notebook_source_chunks "
+                + "WHERE source_id = ? AND search @@ plainto_tsquery('simple', ?) "
+                + "ORDER BY page_number NULLS LAST, ordinal LIMIT ?",
+                CHUNK, sourceId, query, limit);
+    }
+
     /** The vectors made by {@code model} for these sources, at most {@code limit} of them. */
     public List<ChunkVector> vectors(Collection<UUID> sourceIds, String model, int limit) {
         if (sourceIds.isEmpty()) return List.of();

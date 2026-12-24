@@ -66,7 +66,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
      */
     private static final Set<String> AUTH_PATHS = Set.of(
             "/auth/login", "/auth/register", "/auth/forgot-password", "/auth/resend-verification",
-            "/auth/google", "/auth/google/mobile"
+            "/auth/google", "/auth/google/mobile", "/auth/apple/mobile"
     );
 
     /**
@@ -132,9 +132,27 @@ public class RateLimitFilter extends OncePerRequestFilter {
         return path.startsWith("/ai/agent/chats/");
     }
 
-    /** {@code /notebook/pages/{id}/sources/pdf|link|text}: adding a study source. */
+    /**
+     * The Second Brain routes that can call the model: the question refill, an answer, the
+     * overview refresh and the weekly review write. Named one by one, so the cheap writes
+     * beside them (the switches, the facts, a skip, a review marked seen, an intention) stay in
+     * the generic write bucket.
+     */
+    private static boolean isSecondBrainLlmPath(String path) {
+        return path.equals("/second-brain/questions/refill")
+                || path.equals("/second-brain/insight/refresh")
+                || path.equals("/second-brain/reviews/write")
+                || (path.startsWith("/second-brain/questions/") && path.endsWith("/answer"));
+    }
+
+    /**
+     * {@code /notebook/pages/{id}/sources/pdf|link|text}: adding a study source. Also
+     * {@code /notebook/sources/{id}/file} and {@code .../complete}: a book uploaded to an old
+     * source, or read again, which costs the same background read as adding one.
+     */
     private static boolean isNotebookSourcePath(String path) {
-        return path.startsWith("/notebook/pages/") && path.contains("/sources/");
+        return (path.startsWith("/notebook/pages/") && path.contains("/sources/"))
+                || (path.startsWith("/notebook/sources/") && (path.endsWith("/file") || path.endsWith("/complete")));
     }
 
     /** {@code POST /feedback/{feedbackId}/attachments} — see {@link RateLimitConfig#createFeedbackAttachmentBucket()}. */
@@ -186,6 +204,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
             String ip = getClientIp(request);
             bucketKey = "photo:" + ip;
             bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createPhotoBucket());
+        } else if (("GET".equals(method) || "HEAD".equals(method)) && path.startsWith("/notebook/book-files/")) {
+            // The book reader's signed file, unauthenticated like the photo, so per address.
+            // pdf.js reads a long book as many small range requests, hence a bucket far larger
+            // than the photo's. See RateLimitConfig#createBookFileBucket.
+            String ip = getClientIp(request);
+            bucketKey = "book-file:" + ip;
+            bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createBookFileBucket());
         } else if ("POST".equals(method) && path.equals("/onboarding/suggestions")) {
             // LLM-backed onboarding suggestions share the agent-chat quota shape but their own key
             String userId = getUserIdFromRequest(request);
@@ -194,6 +219,26 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 return;
             }
             bucketKey = "onboarding:" + userId;
+            bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createAgentChatBucket());
+        } else if ("POST".equals(method) && isSecondBrainLlmPath(path)) {
+            // The agent's quota shape under a key of its own, like onboarding above. One key for
+            // all four routes, so alternating between them cannot buy a second budget.
+            String userId = getUserIdFromRequest(request);
+            if (userId == null) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+            bucketKey = "second-brain:" + userId;
+            bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createAgentChatBucket());
+        } else if ("POST".equals(method) && path.equals("/agent/proactive/run")) {
+            // The assistant's own pass asked for by hand: one model call and a handful of calls
+            // to Google. The agent's quota shape under a key of its own, like the two above.
+            String userId = getUserIdFromRequest(request);
+            if (userId == null) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+            bucketKey = "agent-pass:" + userId;
             bucket = rateLimitCache.get(bucketKey, k -> RateLimitConfig.createAgentChatBucket());
         } else if ("POST".equals(method) && path.startsWith("/user/deletion/")) {
             // Ahead of the generic write branch: a deletion code is six digits, and the

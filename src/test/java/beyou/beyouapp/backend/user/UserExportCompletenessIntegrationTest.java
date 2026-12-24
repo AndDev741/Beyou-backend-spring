@@ -46,6 +46,13 @@ import beyou.beyouapp.backend.domain.goal.dto.CreateGoalRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.card.CardRating;
 import beyou.beyouapp.backend.domain.notebook.diagram.DiagramSpec;
 import beyou.beyouapp.backend.domain.notebook.study.StudyOutputKind;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactKind;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactOrigin;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNoteOrigin;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainSubjectType;
+import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainWeeklyReviewDTO;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainQuestionStatus;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainSource;
 import beyou.beyouapp.backend.domain.routine.specializedRoutines.dto.RoutineItemRequestDTO;
 import beyou.beyouapp.backend.notification.engagement.NudgeKind;
 import beyou.beyouapp.backend.domain.habit.HabitService;
@@ -122,6 +129,12 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
             entry("mood_entries", "moodEntries"),
             entry("calendar_tasks", "calendarTasks"),
             entry("quick_notes", "quickNotes"),
+            entry("second_brain_facts", "secondBrain.facts"),
+            entry("second_brain_questions", "secondBrain.questions"),
+            entry("second_brain_insights", "secondBrain.insight"),
+            entry("second_brain_sources", "secondBrain.sources"),
+            entry("second_brain_notes", "secondBrain.notes"),
+            entry("second_brain_weekly_reviews", "secondBrain.weeklyReviews"),
             entry("notification_preferences", "profile.engagementEmails"),
             entry("notification_sends", "engagementEmailsSent"),
             entry("federated_identities", "profile.linkedSignIns"),
@@ -134,6 +147,14 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
             entry("notebook_cards", "notebook.flashcards"),
             entry("notebook_card_reviews", "notebook.flashcardReviews"),
             entry("notebook_sources", "notebook.sources"),
+            entry("notebook_book_highlights", "notebook.bookHighlights"),
+            entry("connected_accounts", "connectedApps"),
+            entry("befree_connections", "connectedApps"),
+            entry("notion_connections", "connectedApps"),
+            entry("agent_approvals", "assistantProposals"),
+            entry("agent_proactive", "assistantOwnCheck"),
+            entry("push_devices", "pushDevices"),
+            entry("connection_tickets", "notIncluded.credentials"),
             entry("notebook_study_outputs", "notebook.studyOutputs"),
             entry("notebook_chat_messages", "notebook.studyChats"),
             entry("notebook_roadmap_drafts", "notebook.roadmapDrafts"),
@@ -260,8 +281,8 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
         diaryRoutineService.createDiaryRoutine(new DiaryRoutineRequestDTO(
                 "Morning", "lucide:sun", RoutineType.DAILY, List.of(new RoutineSectionRequestDTO(
                         null, "Wake up", "lucide:sunrise", LocalTime.of(7, 0), LocalTime.of(8, 0),
-                        List.of(new TaskGroupDTO(null, taskId, LocalTime.of(7, 30), LocalTime.of(7, 40), null)),
-                        List.of(new HabitGroupDTO(null, habitId, LocalTime.of(7, 0), LocalTime.of(7, 10), null)),
+                        List.of(new TaskGroupDTO(null, taskId, LocalTime.of(7, 30), LocalTime.of(7, 40), null, null)),
+                        List.of(new HabitGroupDTO(null, habitId, LocalTime.of(7, 0), LocalTime.of(7, 10), null, null)),
                         false)), List.of()), userId);
         UUID routineId = diaryRoutineService.getAllDiaryRoutines(userId).get(0).id();
 
@@ -341,11 +362,13 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
 
         UUID chatId = chatService.createChat("Planning my week", userId).id();
         chatService.updateChatContext("Prefers mornings", chatId, userId);
-        chatService.updateGlobalContext("Training for a half marathon", userId);
+        // The note the assistant kept before Second Brain's memory. Nothing in the app writes it
+        // any more, so a row that still carries one is seeded the way it was left.
+        jdbc.update("UPDATE users SET user_context = ? WHERE id = ?", "Training for a half marathon", userId);
         agentMessageService.recordTurn(chatId, "Build me a morning routine",
-                List.of(AgentSegment.text("Done — here it is.")), "gemini");
+                List.of(AgentSegment.text("Done — here it is.")));
 
-        // The global note is written straight to the row, so the instance parked in the
+        // The old note is written straight to the row, so the instance parked in the
         // security context by setUp() is now stale. A real request never sees that —
         // SecurityFilter loads the user fresh every time — so reload here rather than
         // asserting against a copy from before the write.
@@ -431,8 +454,8 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
         // A LIST routine: no times anywhere, so the order is the only shape it has.
         diaryRoutineService.createDiaryRoutine(new DiaryRoutineRequestDTO(
                 "Errands", "lucide:list", RoutineType.LIST, null, List.of(
-                        new RoutineItemRequestDTO(null, habitId, null),
-                        new RoutineItemRequestDTO(null, null, taskId))), userId);
+                        new RoutineItemRequestDTO(null, habitId, null, null),
+                        new RoutineItemRequestDTO(null, null, taskId, null))), userId);
         UUID routineId = diaryRoutineService.getAllDiaryRoutines(userId).get(0).id();
 
         UUID parentGoalId = createGoal("Speak Spanish", null, categoryId);
@@ -528,6 +551,65 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
         assertThat(quickNotes.get(0)).containsOnlyKeys("id", "text", "color", "x", "y", "z", "archivedAt",
                 "convertedTaskId", "createdAt", "updatedAt");
 
+        // Second Brain: the profile, the interview with its answers, the overview, and all six
+        // switches with the value in effect (IDEAS was turned on; the rest are the defaults).
+        Map<String, Object> secondBrain = (Map<String, Object>) export.get("secondBrain");
+        assertThat(secondBrain).containsOnlyKeys("facts", "questions", "notes", "insight", "sources",
+                "weeklyReviews");
+        Map<String, Object> fact = ((List<Map<String, Object>>) secondBrain.get("facts")).get(0);
+        assertThat(fact).containsOnlyKeys("id", "kind", "text", "origin", "createdAt", "updatedAt");
+        assertThat(fact.get("kind")).isEqualTo(SecondBrainFactKind.OBJECTIVE);
+        assertThat(fact.get("text")).isEqualTo("Run a half marathon by June");
+        assertThat(fact.get("origin")).isEqualTo(SecondBrainFactOrigin.USER);
+        Map<String, Object> question = ((List<Map<String, Object>>) secondBrain.get("questions")).get(0);
+        assertThat(question).containsOnlyKeys("id", "kind", "text", "status", "answer", "createdAt", "answeredAt");
+        assertThat(question.get("text")).isEqualTo("What is the half marathon for?");
+        assertThat(question.get("status")).isEqualTo(SecondBrainQuestionStatus.ANSWERED);
+        assertThat(question.get("answer")).as("an answer is something the person wrote").isEqualTo("To prove I can");
+        // A note on the habit, and one whose thing was deleted: the name is all that is left of it.
+        List<Map<String, Object>> notes = (List<Map<String, Object>>) secondBrain.get("notes");
+        assertThat(notes).allSatisfy(note -> assertThat(note).containsOnlyKeys(
+                "subjectType", "subjectName", "formerType", "text", "origin", "createdAt", "updatedAt"));
+        assertThat(notes).anySatisfy(note -> {
+            assertThat(note.get("subjectType")).isEqualTo(SecondBrainSubjectType.HABIT);
+            assertThat(note.get("subjectName")).isEqualTo("Drink water");
+            assertThat(note.get("formerType")).isNull();
+            assertThat(note.get("text")).isEqualTo("Started after a summer of headaches");
+            assertThat(note.get("origin")).isEqualTo(SecondBrainNoteOrigin.ANSWER);
+        });
+        assertThat(notes).anySatisfy(note -> {
+            assertThat(note.get("subjectType")).isEqualTo(SecondBrainSubjectType.LOOSE);
+            assertThat(note.get("subjectName")).isEqualTo("Evening walk");
+            assertThat(note.get("formerType")).isEqualTo(SecondBrainSubjectType.ROUTINE);
+            assertThat(note.get("origin")).isEqualTo(SecondBrainNoteOrigin.ASSISTANT);
+        });
+        Map<String, Object> insight = (Map<String, Object>) secondBrain.get("insight");
+        assertThat(insight.get("text")).isEqualTo("Your mornings hold.");
+        assertThat(insight.get("generatedAt")).isNotNull();
+        List<Map<String, Object>> sources = (List<Map<String, Object>>) secondBrain.get("sources");
+        assertThat(sources).extracting(source -> source.get("source"))
+                .containsExactly((Object[]) SecondBrainSource.values());
+        assertThat(sources).extracting(source -> source.get("enabled"))
+                .containsExactly(true, true, true, false, false, true);
+
+        // The weekly reviews, each as the page reads it: the numbers, the paragraph, and the
+        // intention, which is something the person wrote. The server-only parts of the stored
+        // numbers (the goal values kept for the next review) are not in the file.
+        List<SecondBrainWeeklyReviewDTO> reviews = (List<SecondBrainWeeklyReviewDTO>) secondBrain.get("weeklyReviews");
+        assertThat(reviews).hasSize(1);
+        SecondBrainWeeklyReviewDTO weekly = reviews.get(0);
+        assertThat(weekly.weekStart()).isEqualTo(UserOwnedRows.WEEKLY_REVIEW_WEEK);
+        assertThat(weekly.weekEnd()).isEqualTo(UserOwnedRows.WEEKLY_REVIEW_WEEK.plusDays(6));
+        assertThat(weekly.routine().percent()).isEqualTo(83);
+        assertThat(weekly.routine().days()).hasSize(7);
+        assertThat(weekly.goals().completed()).extracting(SecondBrainWeeklyReviewDTO.GoalDone::name)
+                .containsExactly("Run 5k");
+        assertThat(weekly.text()).isEqualTo("A steady week.");
+        assertThat(weekly.intention()).isEqualTo("Train on Tuesday instead");
+        assertThat(weekly.seenAt()).isNotNull();
+        // The switch for the Second Brain mails sits on the preferences row with the others.
+        assertThat((Map<String, Object>) export.get("profile")).containsEntry("secondBrainEmails", true);
+
         Map<String, Object> mail = ((List<Map<String, Object>>) export.get("engagementEmailsSent")).get(0);
         assertThat(mail.get("kind")).isEqualTo(NudgeKind.STREAK_RECORD_AT_RISK);
         assertThat(mail.get("sentOn")).isEqualTo(seeded.day());
@@ -558,6 +640,15 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
         assertThat(output.get("total")).isEqualTo(5);
 
         // The study chat, with the diagram the tutor drew on its answer.
+        // A highlight carries everything the person selected or wrote: the quote with the words
+        // either side, where it is, the colour and the note.
+        Map<String, Object> highlight = ((List<Map<String, Object>>) notebook.get("bookHighlights")).get(0);
+        assertThat(highlight).containsKeys("id", "sourceId", "rects", "createdAt");
+        assertThat(highlight.get("quote")).isEqualTo("estar is for states");
+        assertThat(highlight.get("prefix")).isEqualTo("remember: ");
+        assertThat(highlight.get("suffix")).isEqualTo(" and ser for essence");
+        assertThat(highlight.get("pageNumber")).isEqualTo(3);
+        assertThat(highlight.get("note")).isEqualTo("remember this one");
         List<Map<String, Object>> studyChats = (List<Map<String, Object>>) notebook.get("studyChats");
         assertThat(studyChats).extracting(m -> m.get("role")).containsExactly("USER", "ASSISTANT");
         assertThat(studyChats.get(0).get("diagram")).as("a question has no diagram").isNull();
@@ -583,7 +674,7 @@ class UserExportCompletenessIntegrationTest extends AbstractIntegrationTest {
         assertThat(session.get("cycleId")).isEqualTo(studyCycle.get("id"));
 
         assertThat((Map<String, Object>) export.get("notIncluded"))
-                .containsKeys("routineSnapshots", "notebookSourceText", "xpHistory",
+                .containsKeys("routineSnapshots", "notebookSourceText", "notebookBookFiles", "xpHistory",
                         "dailyBriefingFacts", "credentials");
 
         userService.deleteUser(user);

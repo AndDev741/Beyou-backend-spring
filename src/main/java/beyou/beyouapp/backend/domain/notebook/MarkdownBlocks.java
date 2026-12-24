@@ -125,6 +125,15 @@ public final class MarkdownBlocks {
      * may be null. The diagram must already be clean (DiagramSanitizer): this only wraps it.
      */
     public static String append(String existingJson, String markdown, DiagramSpec diagram) {
+        return append(existingJson, markdown, diagram, null);
+    }
+
+    /** A passage of a book quoted on a page, see {@link #bookQuoteBlock}. */
+    public record BookQuote(UUID sourceId, int pageNumber, String color, String bookTitle, String text) {
+    }
+
+    /** Then a book quote after the diagram. Any of the three may be null. */
+    public static String append(String existingJson, String markdown, DiagramSpec diagram, BookQuote quote) {
         ArrayNode document = MAPPER.createArrayNode();
         if (existingJson != null && !existingJson.isBlank()) {
             try {
@@ -140,7 +149,36 @@ public final class MarkdownBlocks {
         if (diagram != null) {
             document.add(diagramBlock(diagram));
         }
+        if (quote != null) {
+            document.add(bookQuoteBlock(quote));
+        }
         return MAPPER.writeValueAsString(document);
+    }
+
+    /**
+     * The block type the editors register for a quote from the book reader (web schema, mobile DOM
+     * editor, mobile read view). Must match {@code BOOK_QUOTE_BLOCK} in {@code @beyou/types/notebook/book}.
+     */
+    public static final String BOOK_QUOTE_BLOCK_TYPE = "bookQuote";
+
+    /**
+     * A bookQuote block: the quote as the block's inline text, and where it came from in its props
+     * ({@code sourceId}, {@code pageNumber}, {@code color}, {@code bookTitle}), which the editors
+     * draw as "{bookTitle} · p. {pageNumber}" linking back to that page of the book. The text is
+     * kept as typed, no markdown read into it, with the line breaks a PDF selection carries
+     * folded into spaces.
+     */
+    public static ObjectNode bookQuoteBlock(BookQuote quote) {
+        ObjectNode block = block(BOOK_QUOTE_BLOCK_TYPE);
+        ObjectNode props = block.putObject("props");
+        props.put("sourceId", quote.sourceId().toString());
+        props.put("pageNumber", quote.pageNumber());
+        props.put("color", quote.color());
+        props.put("bookTitle", quote.bookTitle() == null ? "" : quote.bookTitle());
+        ArrayNode content = block.putArray("content");
+        content.add(text(quote.text().replaceAll("\\s+", " ").strip(), false, false, false));
+        block.putArray("children");
+        return block;
     }
 
     /**

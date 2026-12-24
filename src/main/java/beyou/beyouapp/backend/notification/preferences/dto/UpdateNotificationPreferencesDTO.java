@@ -16,5 +16,6 @@ public record UpdateNotificationPreferencesDTO(
         Boolean engagementEmail,
         Boolean reminderEmail,
         Boolean reminderWeb,
-        LocalTime reminderDefaultTime) {
+        LocalTime reminderDefaultTime,
+        Boolean secondBrainEmail) {
 }

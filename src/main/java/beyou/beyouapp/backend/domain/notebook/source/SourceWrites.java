@@ -66,4 +66,15 @@ public class SourceWrites {
     public int failInterrupted(String errorKey) {
         return repository.failInterrupted(errorKey, Instant.now());
     }
+
+    /** [sourceId, userId] of the half-read sources a restart can resume from their stored file. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public java.util.List<Object[]> interruptedWithFile() {
+        return repository.findInterruptedWithFile();
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void fileLost(UUID sourceId, String errorKey) {
+        repository.fileLost(sourceId, errorKey, Instant.now());
+    }
 }

@@ -15,6 +15,8 @@ import beyou.beyouapp.backend.domain.notebook.diagram.DiagramSpec;
  *
  * <p>{@code diagram}, {@code pageId} and {@code pageTitle} are what a tool showed
  * the user (ToolDisplay): showDiagram sets the diagram, addStudyDiagram all three.
+ * {@code approvalId} is the proposal a tool put in the approval queue; the clients draw
+ * its card from the queue's live state, so a stored turn still shows today's answer.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AgentSegment(
@@ -26,18 +28,24 @@ public record AgentSegment(
         List<String> domains,
         DiagramSpec diagram,
         UUID pageId,
-        String pageTitle) {
+        String pageTitle,
+        UUID approvalId) {
 
     public static AgentSegment text(String text) {
-        return new AgentSegment("text", text, null, null, null, null, null, null);
+        return new AgentSegment("text", text, null, null, null, null, null, null, null);
     }
 
     public static AgentSegment tool(String tool, String error, List<String> domains) {
-        return tool(tool, error, domains, null, null, null);
+        return tool(tool, error, domains, null, null, null, null);
     }
 
     public static AgentSegment tool(String tool, String error, List<String> domains, DiagramSpec diagram,
             UUID pageId, String pageTitle) {
-        return new AgentSegment("tool", null, tool, error, domains, diagram, pageId, pageTitle);
+        return tool(tool, error, domains, diagram, pageId, pageTitle, null);
+    }
+
+    public static AgentSegment tool(String tool, String error, List<String> domains, DiagramSpec diagram,
+            UUID pageId, String pageTitle, UUID approvalId) {
+        return new AgentSegment("tool", null, tool, error, domains, diagram, pageId, pageTitle, approvalId);
     }
 }

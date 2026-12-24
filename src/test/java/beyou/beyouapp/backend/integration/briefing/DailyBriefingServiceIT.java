@@ -358,6 +358,29 @@ class DailyBriefingServiceIT extends AbstractIntegrationTest {
         assertThat(reached.requiredPerDay()).isNull();
     }
 
+    /**
+     * A goal of one unit has two values, zero and done, so a straight line through it flags
+     * "behind" a few days in. Same fixture as above: the line says 78% by TODAY.
+     */
+    @Test
+    void goalsAhead_givesAOneTimeGoalNoPaceAndNoDailyRate() {
+        newGoal("Interview", TODAY.plusDays(9), 0d, 1d, GoalStatus.IN_PROGRESS, false);
+        newGoal("Two talks", TODAY.plusDays(9), 0d, 2d, GoalStatus.IN_PROGRESS, false);
+        newGoal("Signed", TODAY.plusDays(9), 1d, 1d, GoalStatus.IN_PROGRESS, false);
+        seedOpenYesterday();
+
+        List<GoalAhead> goals = briefingService.briefingFor(user, TODAY).today().goalsAhead();
+
+        GoalAhead interview = byName(goals, "Interview");
+        assertThat(interview.pace()).isEqualTo(GoalPace.ONE_TIME);
+        assertThat(interview.requiredPerDay()).isNull();
+        assertThat(interview.remainingValue()).isEqualTo(1d);
+        // Two units can be half done, so the line still applies to them.
+        assertThat(byName(goals, "Two talks").pace()).isEqualTo(GoalPace.BEHIND);
+        // Done is done, one unit or many.
+        assertThat(byName(goals, "Signed").pace()).isEqualTo(GoalPace.REACHED);
+    }
+
     @Test
     void goalsAhead_marksAnOverdueGoalWithNoDailyRate() {
         newGoal("Overdue", TODAY.minusDays(2), 5d, 10d, GoalStatus.IN_PROGRESS, false);
@@ -441,8 +464,9 @@ class DailyBriefingServiceIT extends AbstractIntegrationTest {
     // ---- signals for the narrator ----
 
     /**
-     * Two weeks read from one query, skips out of both sides of every fraction, and an item
-     * counted as one habit across days by the id the snapshot kept.
+     * Two weeks read from one query, skips out of both sides of the percentages, skips counted
+     * in the slipping and steady lists, and an item counted as one habit across days by the id
+     * the snapshot kept.
      */
     @Test
     void signals_readTheWeekAgainstTheOneBefore() {
@@ -484,12 +508,14 @@ class DailyBriefingServiceIT extends AbstractIntegrationTest {
 
         WeekSignals signals = factsBuilder.build(user, TODAY).signals();
 
-        // Asked this week: Reading 5, Water 5, Stretch 1 (four skips left out). Checked: 1 + 5 + 1.
+        // The percentage: asked Reading 5, Water 5, Stretch 1 (four skips left out). Checked: 1 + 5 + 1.
         assertThat(signals.thisWeekPercent()).isEqualTo(64);
         assertThat(signals.previousWeekPercent()).isEqualTo(100);
-        assertThat(signals.slipping()).extracting(WeekSignals.ItemPattern::name)
-                .containsExactly("Reading");
-        assertThat(signals.slipping().get(0).missed()).isEqualTo(4);
+        // The lists count the skips: Stretch skipped four times out of five is being dropped.
+        assertThat(signals.slipping()).containsExactly(
+                new WeekSignals.ItemPattern("Reading", 5, 1, 0),
+                new WeekSignals.ItemPattern("Stretch", 5, 1, 4));
+        assertThat(signals.slipping().get(1).leftOpen()).isZero();
         assertThat(signals.steady()).extracting(WeekSignals.ItemPattern::name)
                 .containsExactly("Water");
     }

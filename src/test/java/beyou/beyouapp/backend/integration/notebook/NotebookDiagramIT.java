@@ -105,7 +105,7 @@ class NotebookDiagramIT extends AbstractIntegrationTest {
     void appendingADiagramPutsOneCleanBlockAfterTheMarkdownAndItsTextInThePageText() {
         pageService.saveContent(user, trees, new UpdateContentRequestDTO(paragraph("Mine"), null));
 
-        pageService.append(user, trees, new AppendRequestDTO("Saved from the chat", messy()));
+        pageService.append(user, trees, new AppendRequestDTO("Saved from the chat", messy(), null));
 
         JsonNode blocks = JSON.readTree(content(trees));
         assertThat(blocks).hasSize(3);
@@ -124,7 +124,7 @@ class NotebookDiagramIT extends AbstractIntegrationTest {
 
     @Test
     void aDiagramAloneIsEnough() {
-        pageService.append(user, trees, new AppendRequestDTO(null, messy()));
+        pageService.append(user, trees, new AppendRequestDTO(null, messy(), null));
 
         assertThat(JSON.readTree(content(trees))).singleElement()
                 .satisfies(b -> assertThat(b.path("type").asString()).isEqualTo("diagram"));
@@ -137,8 +137,8 @@ class NotebookDiagramIT extends AbstractIntegrationTest {
         DiagramSpec oneNode = new DiagramSpec(1, DiagramKind.FLOW, "Alone",
                 List.of(new DiagramNode("a", "Only", null, null), new DiagramNode("b", " ", null, null)), List.of());
 
-        for (AppendRequestDTO request : List.of(new AppendRequestDTO(null, null), new AppendRequestDTO("   ", null),
-                new AppendRequestDTO("Text too", oneNode))) {
+        for (AppendRequestDTO request : List.of(new AppendRequestDTO(null, null, null), new AppendRequestDTO("   ", null, null),
+                new AppendRequestDTO("Text too", oneNode, null))) {
             assertThatThrownBy(() -> pageService.append(user, trees, request))
                     .extracting(e -> ((BusinessException) e).getErrorKey())
                     .isEqualTo(ErrorKey.INVALID_REQUEST);

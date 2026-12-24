@@ -65,11 +65,22 @@ public class GlobalExceptionHandler {
      */
     static final Set<ErrorKey> NOT_FOUND_KEYS = EnumSet.of(
             ErrorKey.CALENDAR_TASK_NOT_FOUND,
-            ErrorKey.QUICK_NOTE_NOT_FOUND);
+            ErrorKey.QUICK_NOTE_NOT_FOUND,
+            ErrorKey.SECOND_BRAIN_FACT_NOT_FOUND,
+            ErrorKey.SECOND_BRAIN_QUESTION_NOT_FOUND,
+            ErrorKey.SECOND_BRAIN_NOTE_NOT_FOUND,
+            ErrorKey.SECOND_BRAIN_OLD_NOTE_LINE_NOT_FOUND,
+            ErrorKey.SECOND_BRAIN_REVIEW_NOT_FOUND,
+            // The book reader (V48) is new, so its not-found keys start here. A source id that is
+            // someone else's still answers NOTEBOOK_SOURCE_NOT_FOUND with the notebook's 400.
+            ErrorKey.NOTEBOOK_HIGHLIGHT_NOT_FOUND,
+            ErrorKey.NOTEBOOK_BOOK_FILE_MISSING,
+            ErrorKey.APPROVAL_NOT_FOUND);
 
     /**
      * Business errors whose answer is 409: the request was well formed and the caller's data
-     * refused it (a full board, a note that already became a task).
+     * refused it (a full board, a note that already became a task, a full Second Brain profile,
+     * a question that was already closed).
      *
      * <p>Opt-in per key, like {@link #NOT_FOUND_KEYS} and for the same reason. Older limit and
      * conflict keys (the notebook's, the study cycles') answer 400 and their clients match on
@@ -77,7 +88,29 @@ public class GlobalExceptionHandler {
      */
     static final Set<ErrorKey> CONFLICT_KEYS = EnumSet.of(
             ErrorKey.QUICK_NOTE_LIMIT_REACHED,
-            ErrorKey.QUICK_NOTE_ALREADY_CONVERTED);
+            ErrorKey.QUICK_NOTE_ALREADY_CONVERTED,
+            ErrorKey.SECOND_BRAIN_FACT_LIMIT_REACHED,
+            ErrorKey.SECOND_BRAIN_QUESTION_CLOSED,
+            ErrorKey.SECOND_BRAIN_REVIEW_CLOSED,
+            ErrorKey.NOTEBOOK_BOOK_QUOTA_REACHED,
+            ErrorKey.NOTEBOOK_HIGHLIGHT_LIMIT_REACHED,
+            // Archived topics (V54): the topic is in an active cycle, or a cycle names an archived one.
+            ErrorKey.NOTEBOOK_TOPIC_IN_CYCLE,
+            ErrorKey.NOTEBOOK_TOPIC_ARCHIVED,
+            // Outside apps and the approval queue (V50). CONSENT_NEEDED is a conflict between
+            // the level asked for and what Google granted; the client resolves it with a trip
+            // to the consent screen.
+            ErrorKey.CONNECTION_CONSENT_NEEDED,
+            ErrorKey.APPROVAL_CLOSED,
+            ErrorKey.APPROVAL_EXPIRED,
+            ErrorKey.APPROVAL_LIMIT_REACHED);
+
+    /**
+     * Business errors whose answer is 403. Only the signed book link: its route has no session,
+     * the signature is the whole proof, and a bad or expired one is a refusal, not a bad request.
+     * The client asks for a fresh link on 403.
+     */
+    static final Set<ErrorKey> FORBIDDEN_KEYS = EnumSet.of(ErrorKey.NOTEBOOK_BOOK_LINK_EXPIRED);
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiErrorResponse> handleBusinessException(BusinessException ex){
@@ -87,6 +120,8 @@ public class GlobalExceptionHandler {
             status = HttpStatus.NOT_FOUND;
         } else if (CONFLICT_KEYS.contains(ex.getErrorKey())) {
             status = HttpStatus.CONFLICT;
+        } else if (FORBIDDEN_KEYS.contains(ex.getErrorKey())) {
+            status = HttpStatus.FORBIDDEN;
         } else {
             status = HttpStatus.BAD_REQUEST;
         }
@@ -107,8 +142,18 @@ public class GlobalExceptionHandler {
             errors.put(error.getField(), error.getDefaultMessage());
         }
 
+        logRejectedFields(ex.getParameter().getExecutable().getName(), errors);
         ApiErrorResponse response = new ApiErrorResponse(ErrorKey.INVALID_REQUEST.name(), "Validation failed", errors);
         return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+    }
+
+    /**
+     * A rejected request never reaches a controller, so the logging aspects stay silent and this
+     * line is the only trace of it. Field names and the rule's message only: the rejected value
+     * is the person's own text and must not reach the logs.
+     */
+    private static void logRejectedFields(String where, Map<String, String> errors) {
+        log.warn("[VALIDATION] {} rejected: {}", where, errors);
     }
 
     @ExceptionHandler(HttpClientErrorException.class)
@@ -139,7 +184,7 @@ public class GlobalExceptionHandler {
                     "Attachment must be under 5MB", null);
         } else if (isNotebookSourceUpload(request)) {
             response = new ApiErrorResponse(ErrorKey.NOTEBOOK_SOURCE_TOO_LARGE.name(),
-                    "The PDF must be under 15MB", null);
+                    "The PDF must be under 60MB", null);
         } else {
             response = new ApiErrorResponse(ErrorKey.PHOTO_UPLOAD_TOO_LARGE.name(),
                     "Photo must be under 5MB", null);
@@ -158,10 +203,14 @@ public class GlobalExceptionHandler {
         return path != null && path.startsWith("/feedback/") && path.endsWith("/attachments");
     }
 
-    /** {@code POST /notebook/pages/{pageId}/sources/pdf}, the study notebook's PDF upload. */
+    /**
+     * The study notebook's two PDF uploads: {@code POST /notebook/pages/{pageId}/sources/pdf}
+     * (a new source) and {@code POST /notebook/sources/{sourceId}/file} (the file of an old one).
+     */
     private static boolean isNotebookSourceUpload(HttpServletRequest request){
         String path = pathOf(request);
-        return path != null && path.startsWith("/notebook/pages/") && path.endsWith("/sources/pdf");
+        return path != null && ((path.startsWith("/notebook/pages/") && path.endsWith("/sources/pdf"))
+                || (path.startsWith("/notebook/sources/") && path.endsWith("/file")));
     }
 
     /** The request path with the servlet context-path stripped, or null when there is none. */
@@ -200,6 +249,7 @@ public class GlobalExceptionHandler {
         for (ConstraintViolation<?> violation : ex.getConstraintViolations()) {
             errors.put(lastPathNode(violation.getPropertyPath()), violation.getMessage());
         }
+        logRejectedFields("request parameters", errors);
 
         ApiErrorResponse response = new ApiErrorResponse(ErrorKey.INVALID_REQUEST.name(),
                 "Validation failed", errors.isEmpty() ? null : errors);
@@ -215,6 +265,7 @@ public class GlobalExceptionHandler {
             result.getResolvableErrors().forEach(error ->
                     errors.put(name != null ? name : "request", error.getDefaultMessage()));
         }
+        logRejectedFields(ex.getMethod().getName(), errors);
 
         ApiErrorResponse response = new ApiErrorResponse(ErrorKey.INVALID_REQUEST.name(),
                 "Validation failed", errors.isEmpty() ? null : errors);

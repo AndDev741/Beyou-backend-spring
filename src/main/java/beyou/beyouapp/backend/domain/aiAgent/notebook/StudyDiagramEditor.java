@@ -50,7 +50,7 @@ public class StudyDiagramEditor {
                     + "on (/notebook/<id>), or the page's exact title. To only show a diagram, use showDiagram");
         }
         NotebookPage target = boardEditor.boardPage(user, page);
-        pageService.append(user, target.getId(), new AppendRequestDTO(null, clean));
+        pageService.append(user, target.getId(), new AppendRequestDTO(null, clean, null));
         return new Added(clean, target.getId(), target.getTitle());
     }
 

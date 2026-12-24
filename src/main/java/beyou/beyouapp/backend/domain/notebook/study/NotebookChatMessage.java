@@ -68,6 +68,14 @@ public class NotebookChatMessage {
     @ToString.Exclude
     private String diagram;
 
+    /**
+     * The book passage a question was asked about, as JSON {sourceId, sourceTitle, pageNumber,
+     * text}. Only on USER turns that came from a selection in the reader. Added by V48.
+     */
+    @Column(columnDefinition = "text")
+    @ToString.Exclude
+    private String passage;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 }

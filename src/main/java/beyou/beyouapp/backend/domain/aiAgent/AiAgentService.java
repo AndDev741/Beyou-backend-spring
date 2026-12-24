@@ -2,9 +2,13 @@ package beyou.beyouapp.backend.domain.aiAgent;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.time.format.TextStyle;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,13 +18,13 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
@@ -32,11 +36,17 @@ import beyou.beyouapp.backend.domain.aiAgent.AiIconCatalog;
 import beyou.beyouapp.backend.domain.aiAgent.chat.AgentMessageService;
 import beyou.beyouapp.backend.domain.aiAgent.chat.Chat;
 import beyou.beyouapp.backend.domain.aiAgent.chat.ChatService;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNotes;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainService;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainStore;
 import beyou.beyouapp.backend.domain.aiAgent.chat.dto.AgentMessageDTO;
 import beyou.beyouapp.backend.domain.aiAgent.chat.dto.AgentSegment;
-import beyou.beyouapp.backend.domain.aiAgent.llm.FallbackChatModel;
+import beyou.beyouapp.backend.domain.aiAgent.llm.LlmErrors;
 import beyou.beyouapp.backend.domain.aiAgent.dto.AgentEvent;
 import beyou.beyouapp.backend.domain.common.UserDateResolver;
+import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
+import beyou.beyouapp.backend.domain.connections.befree.BefreeConnectionService;
+import beyou.beyouapp.backend.domain.connections.notion.NotionConnectionService;
 import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserLanguage;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -54,7 +64,7 @@ public class AiAgentService {
 
     /**
      * How long one turn may take end to end, tool rounds included. Public because
-     * {@code LlmChainConfig} sizes the upstream call cap just under it — an upstream call
+     * {@code LlmConfig} sizes the upstream call cap just under it — an upstream call
      * allowed to outlive this one dies without anyone left to hear it.
      */
     public static final Duration STREAM_TIMEOUT = Duration.ofMinutes(5);
@@ -77,21 +87,20 @@ public class AiAgentService {
     private final ChatClient chatClient;
     private final ChatService chatService;
     private final AgentMessageService agentMessageService;
+    private final SecondBrainStore secondBrainStore;
+    private final SecondBrainNotes secondBrainNotes;
+    private final SecondBrainService secondBrainService;
+    private final GoogleConnectionService connections;
+    private final BefreeConnectionService befree;
+    private final NotionConnectionService notion;
     private final Object[] toolCallbacks;
+    /** The same, plus the three beFree tools: for the turns of an account that has beFree switched on. */
+    private final Object[] toolCallbacksWithBefree;
+    /** The same, plus the three Notion tools: for the turns of an account that has Notion switched on. */
+    private final Object[] toolCallbacksWithNotion;
+    /** With both apps switched on. */
+    private final Object[] toolCallbacksWithBefreeAndNotion;
     private final Resource systemTemplate;
-
-    /**
-     * {@code tool_choice} sent with every agent turn. Blank (the default) leaves the
-     * provider on {@code auto}, where answering without calling a tool is a legal move —
-     * which is how a turn once told a user their goal was updated without ever attempting
-     * the write. {@code required} removes that move.
-     *
-     * <p>Off by default because {@code required} forces a tool call on *every* message,
-     * including "thanks", and the model picks which tool. With 47 registered tools the
-     * likely pick for an ambiguous message is a read, but it is the model's choice, not
-     * ours. Enable it deliberately and watch what the agent reaches for.
-     */
-    private final String toolChoice;
 
     // emitter.send() is BLOCKING: a stalled client applies TCP backpressure and
     // holds its scheduler thread until the emitter times out. A pool bounds the
@@ -112,20 +121,77 @@ public class AiAgentService {
             ChatMemory chatMemory,
             ChatService chatService,
             AgentMessageService agentMessageService,
+            SecondBrainStore secondBrainStore,
+            SecondBrainNotes secondBrainNotes,
+            SecondBrainService secondBrainService,
             Tools tools,
+            ConnectionTools connectionTools,
+            BefreeTools befreeTools,
+            NotionTools notionTools,
+            GoogleConnectionService connections,
+            BefreeConnectionService befree,
+            NotionConnectionService notion,
             MeterRegistry meterRegistry,
             @Value("classpath:/prompts/aiAgent.st") Resource systemTemplate,
             @Value("${ai.agent.tool-choice:}") String toolChoice) {
         this.chatService = chatService;
         this.agentMessageService = agentMessageService;
-        this.toolCallbacks = Arrays.stream(ToolCallbacks.from(tools))
+        this.secondBrainStore = secondBrainStore;
+        this.secondBrainNotes = secondBrainNotes;
+        this.secondBrainService = secondBrainService;
+        this.connections = connections;
+        this.befree = befree;
+        this.notion = notion;
+        this.toolCallbacks = metered(meterRegistry, tools, connectionTools);
+        this.toolCallbacksWithBefree = metered(meterRegistry, tools, connectionTools, befreeTools);
+        this.toolCallbacksWithNotion = metered(meterRegistry, tools, connectionTools, notionTools);
+        this.toolCallbacksWithBefreeAndNotion = metered(meterRegistry, tools, connectionTools, befreeTools, notionTools);
+        this.systemTemplate = systemTemplate;
+        this.chatClient = agentClient(chatModel, chatMemory, toolChoice);
+    }
+
+    private static Object[] metered(MeterRegistry meterRegistry, Object... beans) {
+        return Arrays.stream(ToolCallbacks.from(beans))
                 .map(callback -> (Object) new MeteredToolCallback(callback, meterRegistry))
                 .toArray();
-        this.systemTemplate = systemTemplate;
-        this.toolChoice = toolChoice;
-        this.chatClient = ChatClient.builder(chatModel)
-                .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
-                .build();
+    }
+
+    private Object[] toolsFor(boolean withBefree, boolean withNotion) {
+        if (withBefree && withNotion) {
+            return toolCallbacksWithBefreeAndNotion;
+        }
+        if (withBefree) {
+            return toolCallbacksWithBefree;
+        }
+        return withNotion ? toolCallbacksWithNotion : toolCallbacks;
+    }
+
+    /**
+     * The agent's client, carrying the {@code tool_choice} sent with every agent turn. Blank
+     * (the default) leaves the provider on {@code auto}, where answering without calling a
+     * tool is a legal move — which is how a turn once told a user their goal was updated
+     * without ever attempting the write. {@code required} removes that move.
+     *
+     * <p>Off by default because {@code required} forces a tool call on *every* message,
+     * including "thanks", and the model picks which tool. With 93 registered tools (every
+     * {@code @Tool} method of {@link Tools} and {@link ConnectionTools}; {@code AgentToolCountTest}
+     * fails when this number goes stale) the likely pick for an ambiguous message is a read, but it is the model's
+     * choice, not ours. Enable it deliberately and watch what the agent reaches for. An account
+     * that has beFree switched on is given the three tools of {@link BefreeTools} on top of those,
+     * and one that has Notion switched on the three tools of {@link NotionTools}.
+     *
+     * <p>Set on this client only. The other AI features share the same model and send no
+     * tools, and an OpenAI-compatible endpoint may refuse {@code tool_choice} without them.
+     */
+    static ChatClient agentClient(ChatModel chatModel, ChatMemory chatMemory, String toolChoice) {
+        ChatClient.Builder builder = ChatClient.builder(chatModel)
+                .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build());
+        if (toolChoice != null && !toolChoice.isBlank()) {
+            // Combined onto the model's own options for every prompt, so the model id
+            // set in LlmConfig stays and only tool_choice is added.
+            builder.defaultOptions(OpenAiChatOptions.builder().toolChoice(toolChoice));
+        }
+        return builder.build();
     }
 
     public SseEmitter streamMessage(UUID chatId, String userInput, UUID userId, String currentPage,
@@ -174,15 +240,9 @@ public class AiAgentService {
         UUID focusItem = parseFocusItem(selectedItemGroupId);
         Map<String, Object> toolContext = toolContext(userId, chatId, currentPage, focusItem);
         toolContext.put(MeteredToolCallback.EVENTS_KEY, send);
-        // The chain reports which provider it attempted, so the persisted turn can name
-        // the model that produced it. Read after the stream ends, on whichever thread
-        // the subscriber lands on — an AtomicReference rather than a ThreadLocal for
-        // exactly that reason.
-        AtomicReference<String> provider = new AtomicReference<>();
-        toolContext.put(FallbackChatModel.PROVIDER_KEY, provider);
-        if (toolChoice != null && !toolChoice.isBlank()) {
-            toolContext.put(FallbackChatModel.TOOL_CHOICE_KEY, toolChoice);
-        }
+        // One per turn: once this turn reads mail or Google Calendar, the tools that edit or
+        // delete are held back until the person's next message.
+        toolContext.put(OutsideContentGuard.KEY, new OutsideContentGuard());
         Flux<String> tokens = buildPrompt(chat, userInput, currentPage, focusItem, toolContext)
                 .stream()
                 .content();
@@ -193,9 +253,9 @@ public class AiAgentService {
                     log.error("Error on agent stream subscription -> {}", error.getMessage(), error);
                     // Tool side-effects already committed; persist the partial turn
                     // (if anything streamed) so history isn't lost, THEN report error.
-                    persistTurnSafely(chatId, userInput, turn.build(), provider.get());
+                    persistTurnSafely(chatId, userInput, turn.build());
                     try {
-                        send.accept(AgentEvent.error(FallbackChatModel.isRateLimit(error)
+                        send.accept(AgentEvent.error(LlmErrors.isRateLimit(error)
                                 ? ERROR_QUOTA_EXHAUSTED
                                 : ERROR_STREAM_FAILED));
                     } catch (RuntimeException e) {
@@ -211,7 +271,7 @@ public class AiAgentService {
                     // If persistence fails, the client must learn it failed rather
                     // than get a clean close with committed tool side-effects but
                     // no chat record — so emit an error event instead of done.
-                    boolean persisted = persistTurnSafely(chatId, userInput, segments, provider.get());
+                    boolean persisted = persistTurnSafely(chatId, userInput, segments);
                     try {
                         send.accept(persisted
                                 ? AgentEvent.done(segments)
@@ -287,16 +347,27 @@ public class AiAgentService {
 
     /** Persist a turn without letting a DB failure escape; returns whether it stuck.
      *  Empty segments (nothing streamed before an early error) are skipped. */
-    private boolean persistTurnSafely(UUID chatId, String userInput, List<AgentSegment> segments,
-                                      String provider) {
+    private boolean persistTurnSafely(UUID chatId, String userInput, List<AgentSegment> segments) {
         if (segments.isEmpty()) return false;
         try {
-            agentMessageService.recordTurn(chatId, userInput, segments, provider);
+            agentMessageService.recordTurn(chatId, userInput, segments);
             return true;
         } catch (RuntimeException e) {
             log.error("Failed to persist agent transcript for chat {}", chatId, e);
             return false;
         }
+    }
+
+    /**
+     * The user's own day, weekday and clock, e.g. "2026-11-20 (Friday), 14:05". The weekday and the
+     * time are there for the calendar tools: "on Friday" and "in two hours" have to land on a real
+     * date and time, and a model left to work out a weekday from a bare date gets it wrong often
+     * enough to put a reminder on the wrong day.
+     */
+    static String promptNow(User user) {
+        ZonedDateTime now = ZonedDateTime.now(UserDateResolver.zoneOf(user));
+        return now.toLocalDate() + " (" + now.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                + "), " + now.toLocalTime().truncatedTo(ChronoUnit.MINUTES);
     }
 
     private ChatClient.ChatClientRequestSpec buildPrompt(Chat chat, String userInput, String currentPage,
@@ -306,14 +377,34 @@ public class AiAgentService {
             .system(s -> s.text(systemTemplate)
                 .param("language", UserLanguage.forPrompt(user))
                 .param("iconCatalog", AiIconCatalog.promptCatalog())
+                // The hidden note from before the memory existed. It rides until the person has
+                // kept or discarded every sentence on the Second Brain page; nothing writes it now.
                 .param("userContext", orNone(user.getUserContext()))
                 .param("userChatContext", orNone(chat.getUserContextInChat()))
+                // Read on every turn and not cached: the person edits these lines on the
+                // Second Brain page and expects the next message to know.
+                .param("secondBrainProfile", orNone(secondBrainStore.profileForChat(user.getId())))
+                // One more line under the profile when the person set an intention for this
+                // week, and an empty string when they did not: there is nothing to say about
+                // an intention nobody made.
+                .param("secondBrainIntention", secondBrainService.intentionForChat(user))
+                // Names only. A thing's notes reach the chat when the model reads them with
+                // readItemNotes, so only the conversations that need them pay for them.
+                .param("memorySubjects", orNone(secondBrainNotes.subjectsForChat(user.getId())))
+                // What is connected outside Beyou and how far the person lets it go. Read on
+                // every turn: they change it on the page and expect the next message to know.
+                // The beFree and Notion lines follow for the accounts that are shown them, and
+                // nothing for the rest.
+                .param("connectedApps", connections.describeForPrompt(user.getId()) + befree.describeForPrompt(user)
+                        + notion.describeForPrompt(user))
                 .param("currentPage", orNone(currentPage))
                 .param("focusItem", orNone(selectedItemGroupId == null ? null : selectedItemGroupId.toString()))
-                .param("today", UserDateResolver.today(user).toString()))
+                .param("today", promptNow(user)))
             .user(userInput)
             .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, chat.getId().toString()))
-            .tools(toolCallbacks)
+            // The tools of beFree and of Notion ride only on the turns of an account that
+            // connected the app and left it on. Nobody else's model is told they exist.
+            .tools(toolsFor(befree.usableBy(user), notion.usableBy(user)))
             .toolContext(toolContext);
     }
 

@@ -23,15 +23,18 @@ import beyou.beyouapp.backend.domain.notebook.ai.NotebookTransactions;
 import beyou.beyouapp.backend.domain.notebook.ai.StudyContextBuilder;
 import beyou.beyouapp.backend.domain.notebook.ai.dto.CitationDTO;
 import beyou.beyouapp.backend.domain.notebook.ai.dto.LlmPayloads;
+import beyou.beyouapp.backend.domain.notebook.ai.dto.PassageRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.card.NotebookCardRepository;
 import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleService;
 import beyou.beyouapp.backend.domain.notebook.diagram.DiagramJson;
 import beyou.beyouapp.backend.domain.notebook.diagram.DiagramSanitizer;
 import beyou.beyouapp.backend.domain.notebook.diagram.DiagramSpec;
+import beyou.beyouapp.backend.domain.notebook.source.NotebookSource;
 import beyou.beyouapp.backend.domain.notebook.source.NotebookSourceService;
 import beyou.beyouapp.backend.domain.notebook.study.dto.ChatMessageDTO;
 import beyou.beyouapp.backend.domain.notebook.study.dto.ChatTurnDTO;
 import beyou.beyouapp.backend.domain.notebook.study.dto.OverviewDTO;
+import beyou.beyouapp.backend.domain.notebook.study.dto.PassageRefDTO;
 import beyou.beyouapp.backend.domain.notebook.study.dto.QuizAnswerDTO;
 import beyou.beyouapp.backend.domain.notebook.study.dto.QuizQuestionDTO;
 import beyou.beyouapp.backend.domain.notebook.study.dto.QuizResultDTO;
@@ -186,11 +189,23 @@ public class NotebookStudyService {
     // ------------------------------------------------------------------ chat
 
     public ChatTurnDTO chat(User user, UUID pageId, String question) {
-        record Prompt(String message, StudyContextBuilder.Context context) {
+        return chat(user, pageId, question, null);
+    }
+
+    /**
+     * A question, optionally about a passage selected in the book reader. The passage's book must
+     * be the person's and in this page's scope (NOTEBOOK_SOURCE_NOT_FOUND otherwise, the same for
+     * a book that exists elsewhere as for one that does not). Its chunks are pinned ahead of the
+     * usual retrieval (StudyContextBuilder), the prompt quotes it, and the question's row keeps it
+     * so the history can show what was asked about. Still TUTOR.
+     */
+    public ChatTurnDTO chat(User user, UUID pageId, String question, PassageRequestDTO passage) {
+        record Prompt(String message, StudyContextBuilder.Context context, PassageRefDTO passage) {
         }
         Prompt prompt = tx.read(() -> {
             NotebookPage page = ownership.page(user.getId(), pageId);
-            StudyContextBuilder.Context context = contextBuilder.forQuestion(user, page, question);
+            PassageRefDTO asked = passage == null ? null : passageRef(user, page, passage);
+            StudyContextBuilder.Context context = contextBuilder.forQuestion(user, page, question, passage);
             List<NotebookChatMessage> earlier = new ArrayList<>(messageRepository
                     .findByPageIdOrderByCreatedAtDesc(pageId, PageRequest.of(0, CONTEXT_TURNS)));
             Collections.reverse(earlier);
@@ -206,7 +221,7 @@ public class NotebookStudyService {
             if (!earlier.isEmpty()) {
                 message.append("The conversation so far:\n");
                 for (NotebookChatMessage m : earlier) {
-                    message.append(NotebookChatMessage.USER.equals(m.getRole()) ? "Person: " : "Tutor: ")
+                    message.append(NotebookChatMessage.USER.equals(m.getRole()) ? "Person" + about(m) + ": " : "Tutor: ")
                             .append(m.getContent());
                     // The picture goes back too, so "add the error case to that diagram" has
                     // something to change. It was cleaned before it was stored.
@@ -216,13 +231,20 @@ public class NotebookStudyService {
                     message.append('\n');
                 }
             }
+            if (asked != null) {
+                message.append("\nThe person selected this passage from \"").append(asked.sourceTitle())
+                        .append("\", page ").append(asked.pageNumber()).append(", while reading it:\n\"\"\"\n")
+                        .append(asked.text()).append("\n\"\"\"\n")
+                        .append("The question is about that passage. The passages above from the same pages are ")
+                        .append("its surroundings in the book; cite them where they help.\n");
+            }
             message.append("\nThe person asks: ").append(question.strip()).append('\n')
                     // Room for a level test or a set of exercises, which a tutor now writes from its
                     // own knowledge; 250 words cut those off. The answer is clipped at 8000 chars anyway.
                     .append("Answer in at most 400 words.\n")
                     .append("JSON: {\"answer\":\"markdown\",\"citations\":[numbers you used],\"diagram\":null}\n")
                     .append(CHAT_DIAGRAM_FORMAT);
-            return new Prompt(message.toString(), context);
+            return new Prompt(message.toString(), context, asked);
         });
         LlmPayloads.ChatPayload payload = llm.call(LlmPayloads.ChatPayload.class, prompt.message(), user);
         String markdown = contextBuilder.withoutDeadMarkers(prompt.context(), clip(payload.answer(), 8000));
@@ -237,9 +259,10 @@ public class NotebookStudyService {
         return tx.write(() -> {
             // Loaded again: the page from the read is detached by now.
             NotebookPage page = ownership.page(user.getId(), pageId);
-            NotebookChatMessage asked = save(page, NotebookChatMessage.USER, question.strip(), null, null);
+            NotebookChatMessage asked = save(page, NotebookChatMessage.USER, question.strip(), null, null,
+                    PassageJson.write(prompt.passage()));
             NotebookChatMessage answered = save(page, NotebookChatMessage.ASSISTANT, markdown,
-                    objectMapper.writeValueAsString(citations), diagram);
+                    objectMapper.writeValueAsString(citations), diagram, null);
             return new ChatTurnDTO(toMessage(asked), toMessage(answered));
         });
     }
@@ -271,6 +294,28 @@ public class NotebookStudyService {
         return line + ".\n";
     }
 
+    /**
+     * The selected passage as it is stored and shown, after checking its book is the person's and
+     * readable from this page (the page or an ancestor holds it).
+     */
+    private PassageRefDTO passageRef(User user, NotebookPage page, PassageRequestDTO passage) {
+        NotebookSource source = ownership.source(user.getId(), passage.sourceId());
+        if (!sourceService.scope(page).containsKey(source.getPageId())) {
+            throw new BusinessException(ErrorKey.NOTEBOOK_SOURCE_NOT_FOUND, "Source not found");
+        }
+        return new PassageRefDTO(source.getId(), source.getTitle(), passage.pageNumber(), passage.text().strip());
+    }
+
+    /** " (about "Title", page N)" for an earlier question asked about a passage, else nothing. */
+    private String about(NotebookChatMessage m) {
+        PassageRefDTO passage = passageOf(m);
+        return passage == null ? "" : " (about \"" + passage.sourceTitle() + "\", page " + passage.pageNumber() + ")";
+    }
+
+    private static PassageRefDTO passageOf(NotebookChatMessage m) {
+        return PassageJson.read(m.getPassage()).orElse(null);
+    }
+
     @Transactional
     public void clearChat(User user, UUID pageId) {
         ownership.page(user.getId(), pageId);
@@ -278,8 +323,9 @@ public class NotebookStudyService {
     }
 
     private NotebookChatMessage save(NotebookPage page, String role, String content, String citations,
-            String diagram) {
+            String diagram, String passage) {
         NotebookChatMessage m = new NotebookChatMessage();
+        m.setPassage(passage);
         m.setUser(page.getUser());
         m.setPageId(page.getId());
         m.setRole(role);
@@ -446,7 +492,8 @@ public class NotebookStudyService {
         List<CitationDTO> citations = m.getCitations() == null ? List.of()
                 : objectMapper.readValue(m.getCitations(), new TypeReference<List<CitationDTO>>() { });
         DiagramSpec diagram = DiagramJson.read(m.getDiagram()).orElse(null);
-        return new ChatMessageDTO(m.getId(), m.getRole(), m.getContent(), citations, m.getCreatedAt(), diagram);
+        return new ChatMessageDTO(m.getId(), m.getRole(), m.getContent(), citations, m.getCreatedAt(), diagram,
+                passageOf(m));
     }
 
     private OverviewDTO toOverview(NotebookStudyOutput o) {

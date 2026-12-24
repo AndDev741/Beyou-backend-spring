@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import jakarta.validation.Validator;
+
 import beyou.beyouapp.backend.AbstractIntegrationTest;
 import beyou.beyouapp.backend.domain.common.XpProgress;
 import beyou.beyouapp.backend.domain.notebook.ai.NotebookAiService;
@@ -58,6 +60,7 @@ class NotebookDraftsIT extends AbstractIntegrationTest {
     @Autowired private NotebookAiService aiService;
     @Autowired private NotebookRoadmapDraftRepository draftRepository;
     @Autowired private UserRepository userRepository;
+    @Autowired private Validator validator;
 
     private User user;
 
@@ -102,6 +105,22 @@ class NotebookDraftsIT extends AbstractIntegrationTest {
         RoadmapDraftRecordDTO failed = draftService.get(user, id);
         assertThat(failed.status()).isEqualTo(RoadmapDraftStatus.FAILED);
         assertThat(failed.errorKey()).isEqualTo("AI_UNAVAILABLE");
+    }
+
+    /**
+     * The "why" of a draft becomes the topic's description. They had different limits (600 and
+     * 512), so a long "why" was drafted and then refused on Create.
+     */
+    @Test
+    void theLongestWhyADraftTakesCanBecomeATopic() {
+        String why = "w".repeat(600);
+        assertThat(validator.validate(new RoadmapDraftRequestDTO("Nursing", why, StudyLevel.NEW, 6, null, null, null, null)))
+                .isEmpty();
+        CreateFromDraftRequestDTO create = new CreateFromDraftRequestDTO("Nursing", why, null, null, null, null,
+                List.of(new DraftNodeInputDTO("Fundamentals", "Where it starts.", List.of("Logic"), 10, null)), null);
+
+        assertThat(validator.validate(create)).isEmpty();
+        assertThat(aiService.createFromDraft(user, create).description()).isEqualTo(why);
     }
 
     /** The job only writes to a row that is still DRAFTING; a deleted draft stays deleted. */

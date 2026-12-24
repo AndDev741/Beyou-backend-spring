@@ -68,7 +68,7 @@ class NotebookControllerTest extends AbstractIntegrationTest {
 
     @Test
     void theHomeAnswersInOneCall() throws Exception {
-        when(pageService.home(user)).thenReturn(new HomeResponseDTO(List.of(), null, new ReviewSummaryDTO(3, List.of(), 2)));
+        when(pageService.home(user)).thenReturn(new HomeResponseDTO(List.of(), null, new ReviewSummaryDTO(3, List.of(), 2), List.of()));
 
         mockMvc.perform(get("/notebook/home"))
                 .andExpect(status().isOk())

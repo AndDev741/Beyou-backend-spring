@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
@@ -111,6 +113,34 @@ class NotebookServiceIT extends AbstractIntegrationTest {
                 .satisfies(i -> assertThat(i.onBoard()).isTrue());
         assertThat(items).filteredOn(i -> i.id().equals(loose.id())).singleElement()
                 .satisfies(i -> assertThat(i.onBoard()).isFalse());
+    }
+
+    /**
+     * The sidebar lists a board's pages by {@code position}, and that has to be the board's own
+     * order. Six nodes three to a row, as "Tidy up" leaves them, are listed row by row; sorting
+     * by x first had listed the first node of the second row second.
+     */
+    @Test
+    void theTreeListsABoardRowByRow() {
+        PageResponseDTO topic = topic("Swiss repo trading");
+        List<UUID> placed = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            NotebookBoardService.GridCell cell = NotebookBoardService.gridCell(i);
+            placed.add(node(topic.id(), "Step " + i, cell.x(), cell.y()).node().pageId());
+        }
+
+        assertThat(sidebarOrder(topic.id())).containsExactlyElementsOf(placed);
+    }
+
+    /** An arrow comes before the place, in the sidebar as on the board: the graph reads the edges too. */
+    @Test
+    void theTreeFollowsTheArrowsBeforeThePlace() {
+        PageResponseDTO topic = topic("Networks");
+        BoardChangeResponseDTO left = node(topic.id(), "Placed first", 40, 0);
+        BoardChangeResponseDTO right = node(topic.id(), "Studied first", 280, 0);
+        boardService.addEdge(user, topic.id(), new CreateEdgeRequestDTO(right.node().id(), left.node().id()));
+
+        assertThat(sidebarOrder(topic.id())).containsExactly(right.node().pageId(), left.node().pageId());
     }
 
     /**
@@ -444,13 +474,13 @@ class NotebookServiceIT extends AbstractIntegrationTest {
     void aGoodAnswerSendsTheCardToTomorrowAndOutOfTodaysQueue() {
         UUID page = node(topic("Software Engineering").id(), "Trees", 0, 0).node().pageId();
         CardDTO card = cardService.create(user, page, new CreateCardRequestDTO("Front", "Back", null));
-        assertThat(cardService.due(user, null).total()).isEqualTo(1);
+        assertThat(cardService.due(user, null, null).total()).isEqualTo(1);
 
         var review = cardService.review(user, card.id(), CardRating.GOOD);
 
         assertThat(review.intervalDays()).isEqualTo(1);
         assertThat(review.dueAgainToday()).isFalse();
-        assertThat(cardService.due(user, null).total()).isZero();
+        assertThat(cardService.due(user, null, null).total()).isZero();
     }
 
     @Test
@@ -461,7 +491,7 @@ class NotebookServiceIT extends AbstractIntegrationTest {
         var review = cardService.review(user, card.id(), CardRating.AGAIN);
 
         assertThat(review.dueAgainToday()).isTrue();
-        assertThat(cardService.due(user, null).total()).isEqualTo(1);
+        assertThat(cardService.due(user, null, null).total()).isEqualTo(1);
     }
 
     /**
@@ -495,9 +525,126 @@ class NotebookServiceIT extends AbstractIntegrationTest {
         cardService.create(user, trees, new CreateCardRequestDTO("Tree card", "x", null));
         cardService.create(user, os, new CreateCardRequestDTO("OS card", "x", null));
 
-        assertThat(cardService.due(user, structures).cards())
+        assertThat(cardService.due(user, structures, null).cards())
                 .extracting(c -> c.front()).containsExactly("Tree card");
-        assertThat(cardService.due(user, topic.id()).total()).isEqualTo(2);
+        assertThat(cardService.due(user, topic.id(), null).total()).isEqualTo(2);
+    }
+
+    // ------------------------------------------------- one topic's review, archive
+
+    /**
+     * "Review only this notebook" must not touch the others. The page scope walks the boards, so a
+     * page of another topic linked onto this one's board comes along; the topic queue does not.
+     */
+    @Test
+    void reviewingOneTopicLeavesTheOtherTopicsCardsAlone() {
+        PageResponseDTO software = topic("Software Engineer");
+        UUID transactions = node(software.id(), "Distributed Transactions", 0, 0).node().pageId();
+        PageResponseDTO english = topic("English");
+        UUID phrasal = node(english.id(), "Phrasal verbs", 0, 0).node().pageId();
+        // English's page shows up on Software Engineer's board too.
+        boardService.addNode(user, software.id(),
+                new CreateNodeRequestDTO(null, null, phrasal, null, 240d, 0d, null, null, null));
+        cardService.create(user, transactions, new CreateCardRequestDTO("2PC", "x", null));
+        cardService.create(user, software.id(), new CreateCardRequestDTO("Saga", "x", null));
+        cardService.create(user, phrasal, new CreateCardRequestDTO("Give up", "x", null));
+
+        assertThat(cardService.due(user, null, software.id()).cards())
+                .extracting(c -> c.front()).containsExactlyInAnyOrder("2PC", "Saga");
+        assertThat(cardService.due(user, null, english.id()).cards())
+                .extracting(c -> c.front()).containsExactly("Give up");
+        // The page scope keeps walking the board, linked page included: what the page chip opens.
+        assertThat(cardService.due(user, software.id(), null).total()).isEqualTo(3);
+        // And the home's number for the topic is the size of the queue its button opens.
+        assertThat(pageService.home(user).review().byTopic())
+                .filteredOn(d -> d.topicId().equals(software.id()))
+                .extracting(d -> d.due()).containsExactly(2);
+    }
+
+    @Test
+    void aTopicQueueTakesOneScopeAndATopic() {
+        PageResponseDTO topic = topic("Software Engineer");
+        UUID page = node(topic.id(), "Distributed Transactions", 0, 0).node().pageId();
+
+        assertThatThrownBy(() -> cardService.due(user, page, topic.id()))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorKey()).isEqualTo(ErrorKey.INVALID_REQUEST));
+        assertThatThrownBy(() -> cardService.due(user, null, page))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorKey()).isEqualTo(ErrorKey.NOTEBOOK_TOPIC_REQUIRED));
+        assertThatThrownBy(() -> cardService.due(stranger, null, topic.id()))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorKey()).isEqualTo(ErrorKey.NOTEBOOK_PAGE_NOT_OWNED));
+    }
+
+    /**
+     * An archived topic is put away: out of the home's list, its counts and the general review, out
+     * of the link pickers. Its cards stay reviewable from inside it, and everything comes back.
+     */
+    @Test
+    void anArchivedTopicLeavesTheHomeAndTheGeneralReviewAndComesBackWhole() {
+        PageResponseDTO software = topic("Software Engineer");
+        UUID transactions = node(software.id(), "Distributed Transactions", 0, 0).node().pageId();
+        PageResponseDTO old = topic("Old course");
+        UUID lesson = node(old.id(), "Lesson one", 0, 0).node().pageId();
+        cardService.create(user, transactions, new CreateCardRequestDTO("2PC", "x", null));
+        cardService.create(user, lesson, new CreateCardRequestDTO("Old card", "x", null));
+        // Opened last, so it is what "continue studying" offers. Set on the managed row: the
+        // service's markOpened is a bulk update this test's transaction would not see.
+        pageRepository.findById(lesson).orElseThrow().setLastOpenedAt(Instant.now());
+        assertThat(pageService.home(user).continueStudying().pageId()).isEqualTo(lesson);
+
+        pageService.setArchived(user, old.id(), true);
+
+        var home = pageService.home(user);
+        assertThat(home.topics()).extracting(t -> t.id()).containsExactly(software.id());
+        assertThat(home.review().due()).isEqualTo(1);
+        assertThat(home.review().byTopic()).extracting(d -> d.topicId()).containsExactly(software.id());
+        assertThat(home.continueStudying()).isNull();
+        assertThat(home.archived()).singleElement().satisfies(a -> {
+            assertThat(a.id()).isEqualTo(old.id());
+            assertThat(a.cardsDue()).isEqualTo(1);
+            assertThat(a.archivedAt()).isNotNull();
+        });
+        assertThat(cardService.due(user, null, null).cards()).extracting(c -> c.front()).containsExactly("2PC");
+        assertThat(cardService.due(user, null, old.id()).cards()).extracting(c -> c.front()).containsExactly("Old card");
+        assertThat(pageService.search(user, "Lesson")).isEmpty();
+        assertThat(pageService.open(user, lesson).topicArchivedAt()).isNotNull();
+
+        pageService.setArchived(user, old.id(), false);
+
+        home = pageService.home(user);
+        assertThat(home.topics()).extracting(t -> t.id()).containsExactlyInAnyOrder(software.id(), old.id());
+        assertThat(home.archived()).isEmpty();
+        assertThat(home.continueStudying().pageId()).isEqualTo(lesson);
+        assertThat(cardService.due(user, null, null).total()).isEqualTo(2);
+        assertThat(pageService.search(user, "Lesson")).extracting(h -> h.id()).containsExactly(lesson);
+        assertThat(pageService.open(user, lesson).topicArchivedAt()).isNull();
+    }
+
+    @Test
+    void archivingIsAStateToBeInNotAToggle() {
+        PageResponseDTO topic = topic("Software Engineer");
+        pageService.setArchived(user, topic.id(), true);
+        var first = pageRepository.findById(topic.id()).orElseThrow().getArchivedAt();
+
+        pageService.setArchived(user, topic.id(), true);
+
+        assertThat(pageRepository.findById(topic.id()).orElseThrow().getArchivedAt()).isEqualTo(first);
+    }
+
+    @Test
+    void onlyTheOwnerArchivesAndOnlyATopic() {
+        PageResponseDTO topic = topic("Software Engineer");
+        UUID page = node(topic.id(), "Distributed Transactions", 0, 0).node().pageId();
+
+        assertThatThrownBy(() -> pageService.setArchived(user, page, true))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorKey()).isEqualTo(ErrorKey.NOTEBOOK_TOPIC_REQUIRED));
+        assertThatThrownBy(() -> pageService.setArchived(stranger, topic.id(), true))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorKey()).isEqualTo(ErrorKey.NOTEBOOK_PAGE_NOT_OWNED));
+        assertThat(pageRepository.findById(topic.id()).orElseThrow().getArchivedAt()).isNull();
     }
 
     // ---------------------------------------------------------------- helpers
@@ -509,6 +656,13 @@ class NotebookServiceIT extends AbstractIntegrationTest {
     private BoardChangeResponseDTO node(UUID boardPageId, String title, double x, double y) {
         return boardService.addNode(user, boardPageId,
                 new CreateNodeRequestDTO(null, title, null, null, x, y, null, null, null));
+    }
+
+    private List<UUID> sidebarOrder(UUID topicId) {
+        return pageService.tree(user, topicId).items().stream()
+                .sorted(Comparator.comparingInt(TreeItemDTO::position))
+                .map(TreeItemDTO::id)
+                .toList();
     }
 
     private StatusChangeResponseDTO status(UUID pageId, StatusChoice choice) {

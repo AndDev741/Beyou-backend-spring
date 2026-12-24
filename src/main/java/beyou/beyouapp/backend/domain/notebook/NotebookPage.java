@@ -64,7 +64,11 @@ import lombok.ToString;
 public class NotebookPage {
 
     public static final int MAX_TITLE_LENGTH = 255;
-    public static final int MAX_DESCRIPTION_LENGTH = 512;
+    /**
+     * Also the limit of a roadmap draft's "why", which becomes the description when the topic is
+     * created. Keep the two on this constant, or a draft can be written that cannot be created.
+     */
+    public static final int MAX_DESCRIPTION_LENGTH = 600;
     public static final int MAX_ICON_LENGTH = 64;
     public static final int MAX_STUDY_GOAL_LENGTH = 300;
 
@@ -140,6 +144,13 @@ public class NotebookPage {
     @Column(name = "last_opened_at")
     private Instant lastOpenedAt;
 
+    /**
+     * When the topic was archived, or null while it is in use. Only a topic is ever stamped; a
+     * page counts as archived when its topic is. See V54 and NotebookPageService.setArchived.
+     */
+    @Column(name = "archived_at")
+    private Instant archivedAt;
+
     /** The study room's goal for this page, sent with every answer. See V36. */
     @Column(name = "study_goal", length = MAX_STUDY_GOAL_LENGTH)
     private String studyGoal;
@@ -189,5 +200,10 @@ public class NotebookPage {
 
     public boolean isTopic() {
         return kind == NotebookPageKind.TOPIC;
+    }
+
+    /** True for an archived topic. A page inside one answers false: ask its topic. */
+    public boolean archived() {
+        return archivedAt != null;
     }
 }

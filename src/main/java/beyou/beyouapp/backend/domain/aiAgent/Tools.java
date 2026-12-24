@@ -4,13 +4,17 @@ import beyou.beyouapp.backend.domain.routine.RoutineType;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -23,6 +27,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 
 import beyou.beyouapp.backend.domain.aiAgent.chat.ChatService;
+import beyou.beyouapp.backend.domain.calendar.CalendarService;
+import beyou.beyouapp.backend.domain.calendar.dto.CalendarDayDTO;
+import beyou.beyouapp.backend.domain.calendar.dto.CalendarOverviewDTO;
+import beyou.beyouapp.backend.domain.calendar.dto.CalendarRoutineDTO;
+import beyou.beyouapp.backend.domain.calendar.dto.CalendarRoutineSource;
+import beyou.beyouapp.backend.domain.calendar.dto.CalendarTaskCompletionDTO;
+import beyou.beyouapp.backend.domain.calendar.dto.CalendarTaskRequestDTO;
+import beyou.beyouapp.backend.domain.calendar.dto.CalendarTaskResponseDTO;
 import beyou.beyouapp.backend.domain.category.CategoryService;
 import beyou.beyouapp.backend.domain.category.dto.CategoryEditRequestDTO;
 import beyou.beyouapp.backend.domain.category.dto.CategoryRequestDTO;
@@ -61,9 +73,20 @@ import beyou.beyouapp.backend.domain.quicknote.QuickNoteService;
 import beyou.beyouapp.backend.domain.quicknote.dto.QuickNoteCreateRequestDTO;
 import beyou.beyouapp.backend.domain.quicknote.dto.QuickNoteResponseDTO;
 import beyou.beyouapp.backend.domain.routine.schedule.ScheduleService;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactKind;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainFactOrigin;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNoteOrigin;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainNotes;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainService;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainStore;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainSubject;
+import beyou.beyouapp.backend.domain.secondbrain.SecondBrainSubjectType;
+import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainFactDTO;
+import beyou.beyouapp.backend.domain.secondbrain.dto.SecondBrainNoteDTO;
 import beyou.beyouapp.backend.domain.routine.schedule.dto.CreateScheduleDTO;
 import beyou.beyouapp.backend.domain.routine.schedule.dto.ScheduleResponseDTO;
 import beyou.beyouapp.backend.domain.routine.schedule.dto.UpdateScheduleDTO;
+import beyou.beyouapp.backend.domain.routine.schedule.WeekDay;
 import beyou.beyouapp.backend.domain.routine.specializedRoutines.DiaryRoutineService;
 import beyou.beyouapp.backend.domain.routine.specializedRoutines.dto.DiaryRoutineRequestDTO;
 import beyou.beyouapp.backend.domain.routine.specializedRoutines.dto.RoutineItemRequestDTO;
@@ -75,6 +98,8 @@ import beyou.beyouapp.backend.domain.task.TaskService;
 import beyou.beyouapp.backend.domain.task.dto.CreateTaskRequestDTO;
 import beyou.beyouapp.backend.domain.task.dto.EditTaskRequestDTO;
 import beyou.beyouapp.backend.domain.task.dto.TaskResponseDTO;
+import beyou.beyouapp.backend.notification.preferences.NotificationPreferencesService;
+import beyou.beyouapp.backend.notification.preferences.ReminderSettings;
 import beyou.beyouapp.backend.user.User;
 import beyou.beyouapp.backend.user.UserService;
 import beyou.beyouapp.backend.user.dto.UserEditDTO;
@@ -113,6 +138,10 @@ public class Tools {
     @Autowired
     private QuickNoteService quickNoteService;
     @Autowired
+    private CalendarService calendarService;
+    @Autowired
+    private NotificationPreferencesService notificationPreferencesService;
+    @Autowired
     private NotebookPageService notebookPageService;
     @Autowired
     private StudyBoardEditor studyBoardEditor;
@@ -120,6 +149,12 @@ public class Tools {
     private StudyCycleAssistant studyCycleAssistant;
     @Autowired
     private StudyDiagramEditor studyDiagramEditor;
+    @Autowired
+    private SecondBrainStore secondBrainStore;
+    @Autowired
+    private SecondBrainNotes secondBrainNotes;
+    @Autowired
+    private SecondBrainService secondBrainService;
     @Autowired
     private Validator validator;
 
@@ -303,7 +338,8 @@ public class Tools {
                 .toList();
     }
 
-    @Tool(description = "Create a new user task")
+    @Tool(description = "Create a new user task: an item that routines hold and repeat. For a one-off thing on "
+            + "a date (a bill on Friday, an appointment, \"remind me to...\") use createCalendarTask instead")
     Map<String, String> createUserTask(CreateTaskRequestDTO task, ToolContext toolContext) {
         log.info("AI agent is creating a task for user: {}", userId(toolContext));
         return taskService.createTask(valid(task), userId(toolContext)).getBody();
@@ -479,14 +515,139 @@ public class Tools {
                 + "The user's goals are: " + available;
     }
 
-    // Context memory
-    @Tool(description = "Remember stable user preferences across ALL chats (name, tone, language, "
-            + "standing goals). OVERWRITES the previous global context — always send the full compact "
-            + "summary, max 2000 characters. Never store secrets or sensitive data")
-    Map<String, String> updateGlobalContext(String context, ToolContext toolContext) {
-        log.info("AI agent is updating global context for user: {}", userId(toolContext));
-        chatService.updateGlobalContext(context, userId(toolContext));
-        return Map.of("success", "Global context updated");
+    // Memory: what Beyou keeps about the person, shown on their Second Brain page. These replaced
+    // updateGlobalContext, a hidden note the model rewrote for itself; every line here is one
+    // the person can read, correct and delete.
+    @Tool(description = "Save one lasting fact about the user to their Second Brain profile, the lines every "
+            + "conversation reads: something they work toward (OBJECTIVE), something they enjoy (LIKE), or their "
+            + "circumstances (ABOUT). One short line in their words and language, 200 characters at most, that will "
+            + "still be true next month. Never a secret or sensitive data. Fails when the profile already holds 20 "
+            + "lines: tell the user to delete one on the Second Brain page (/second-brain)")
+    Map<String, Object> rememberAboutUser(
+            @ToolParam(description = "OBJECTIVE, LIKE or ABOUT") String kind,
+            @ToolParam(description = "The line, in the user's words and language, 200 characters at most") String text,
+            ToolContext toolContext) {
+        UUID userId = userId(toolContext);
+        log.info("AI agent is saving a profile line for user: {}", userId);
+        SecondBrainFactDTO fact = secondBrainStore.rememberFact(userId, parseFactKind(kind),
+                requireText(text), SecondBrainFactOrigin.ASSISTANT);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", "Saved to the profile on the Second Brain page");
+        result.put("kind", fact.kind());
+        result.put("line", fact.text());
+        return result;
+    }
+
+    @Tool(description = "Save a dated note about one of the user's habits, goals, routines or categories: why they "
+            + "started it, what usually gets in the way, what changed. A change is a new note; the old ones stay as "
+            + "the thing's timeline on the Second Brain page. Read the id with getUserHabits, getUserGoals, "
+            + "getUserRoutines or getUserCategories first; never invent one. One short sentence in the user's words, "
+            + "500 characters at most. Never a secret or sensitive data")
+    Map<String, Object> rememberAboutItem(
+            @ToolParam(description = "HABIT, GOAL, ROUTINE or CATEGORY") String itemType,
+            @ToolParam(description = "The item's id, from the get tool of its type") String itemId,
+            @ToolParam(description = "The note, in the user's words and language, 500 characters at most") String text,
+            ToolContext toolContext) {
+        UUID userId = userId(toolContext);
+        SecondBrainSubjectType type = parseItemType(itemType);
+        UUID id = parseUuidOrNull(itemId == null ? "" : itemId.trim());
+        String note = requireText(text);
+        log.info("AI agent is saving a note on {} {} for user: {}", type, id, userId);
+        // Ownership first: someone else's id, a deleted thing and a made-up id all read the same.
+        SecondBrainSubject thing = (id == null ? java.util.Optional.<SecondBrainSubject>empty()
+                : secondBrainNotes.live(userId, type, id))
+                .orElseThrow(() -> new IllegalArgumentException("No " + type.name().toLowerCase(Locale.ROOT)
+                        + " with id '" + itemId + "' belongs to this user. Read the real id with "
+                        + getToolFor(type) + " and do not invent one"));
+        java.util.Optional<SecondBrainNoteDTO> saved =
+                secondBrainNotes.add(userId, type, thing.id(), note, SecondBrainNoteOrigin.ASSISTANT);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", saved.isPresent()
+                ? "Noted on the Second Brain page" : "Already noted: the same words were there");
+        result.put("item", thing.name());
+        result.put("note", saved.map(SecondBrainNoteDTO::text).orElse(note));
+        return result;
+    }
+
+    @Tool(description = "Read what the user told Beyou about one of their things: the dated notes of every habit, "
+            + "goal, routine or category whose name contains the text you send, including things they deleted. "
+            + "Call it when the conversation turns to a thing listed under \"Things with notes\". Read only")
+    List<Map<String, Object>> readItemNotes(
+            @ToolParam(description = "The thing's name, or part of it, as the user said it") String name,
+            ToolContext toolContext) {
+        User user = loadUser(toolContext);
+        log.info("AI agent is reading memory notes for user: {}", user.getId());
+        ZoneId zone = UserDateResolver.zoneOf(user);
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Missing name: send the thing's name, or part of it, as the user said it");
+        }
+        return secondBrainNotes.readByName(user.getId(), name.strip()).stream()
+                .map(subject -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("type", subject.formerType() != null ? subject.formerType() : subject.type());
+                    row.put("name", subject.name());
+                    if (subject.formerType() != null || subject.type() == SecondBrainSubjectType.LOOSE) {
+                        row.put("deleted", true);
+                    }
+                    row.put("notes", subject.notes().stream().map(note -> {
+                        Map<String, Object> line = new LinkedHashMap<>();
+                        line.put("date", note.createdAt().atZone(zone).toLocalDate().toString());
+                        line.put("text", note.text());
+                        line.put("origin", note.origin());
+                        return line;
+                    }).toList());
+                    return row;
+                })
+                .toList();
+    }
+
+    @Tool(description = "Read how the user's weeks have been going, from their Second Brain page: the last closed "
+            + "week in numbers (routine, goals, life areas) with the review written about it and what they said "
+            + "they want from the week, the patterns of the last eight weeks (a habit missed on one weekday, one "
+            + "fading or coming back), and what they are drifting from right now. Call it when they ask how their "
+            + "week went, what they keep missing, or why something is slipping. Read only, no arguments")
+    Map<String, Object> readSecondBrainWeek(ToolContext toolContext) {
+        User user = loadUser(toolContext);
+        log.info("AI agent is reading the Second Brain week for user: {}", user.getId());
+        return secondBrainService.weekForAssistant(user);
+    }
+
+    private static SecondBrainFactKind parseFactKind(String value) {
+        String name = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+        for (SecondBrainFactKind kind : SecondBrainFactKind.values()) {
+            if (name.equals(kind.name()) || name.equals(kind.name() + "S")) {
+                return kind;
+            }
+        }
+        throw new IllegalArgumentException("Invalid kind \"" + value + "\": use OBJECTIVE, LIKE or ABOUT");
+    }
+
+    private static SecondBrainSubjectType parseItemType(String value) {
+        String name = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+        return switch (name) {
+            case "HABIT" -> SecondBrainSubjectType.HABIT;
+            case "GOAL" -> SecondBrainSubjectType.GOAL;
+            case "ROUTINE" -> SecondBrainSubjectType.ROUTINE;
+            case "CATEGORY" -> SecondBrainSubjectType.CATEGORY;
+            default -> throw new IllegalArgumentException("Invalid itemType \"" + value
+                    + "\": use HABIT, GOAL, ROUTINE or CATEGORY");
+        };
+    }
+
+    private static String getToolFor(SecondBrainSubjectType type) {
+        return switch (type) {
+            case HABIT -> "getUserHabits";
+            case GOAL -> "getUserGoals";
+            case ROUTINE -> "getUserRoutines";
+            default -> "getUserCategories";
+        };
+    }
+
+    private static String requireText(String text) {
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException("Missing text: send the words to keep");
+        }
+        return text.strip();
     }
 
     @Tool(description = "Remember facts about THIS conversation only (task at hand, decisions made). "
@@ -512,7 +673,8 @@ public class Tools {
     @Tool(description = "Get the routine scheduled for today, or null if none is scheduled")
     DiaryRoutineResponseDTO getTodayRoutine(ToolContext toolContext) {
         log.info("AI agent is using today-routine tool for user: {}", userId(toolContext));
-        return diaryRoutineService.getTodayRoutineScheduled(userId(toolContext));
+        User user = loadUser(toolContext);
+        return diaryRoutineService.getTodayRoutineScheduled(user.getId(), UserDateResolver.today(user));
     }
 
     @Tool(description = "Create a new DAILY routine: sections with HH:mm windows. For a plain "
@@ -523,7 +685,9 @@ public class Tools {
             + "routine, the sections or the items; the server assigns them and ignores any id you "
             + "send here. If the routine needs a habit or task the user does "
             + "not have yet, create it first with createUserHabit/createUserTask — never point an "
-            + "item at an unrelated habit just because it exists")
+            + "item at an unrelated habit just because it exists. An item that belongs only on some "
+            + "of the routine's days (\"clean the fish tank only on Saturday\") carries days, e.g. "
+            + "[\"Saturday\"]; leave days out for an item that runs every day the routine does")
     DiaryRoutineResponseDTO createUserRoutine(DiaryRoutineRequestDTO routine, ToolContext toolContext) {
         log.info("AI agent is creating a routine for user: {}", userId(toolContext));
         return diaryRoutineService.createDiaryRoutine(valid(withIcons(routine)), userId(toolContext));
@@ -599,10 +763,13 @@ public class Tools {
     @Tool(description = "Add ONE existing task to a routine section. Times are HH:mm inside the "
             + "section window. routineId/sectionId come from getUserRoutines, taskId from getUserTasks")
     DiaryRoutineResponseDTO addTaskToRoutineSection(UUID routineId, UUID sectionId, UUID taskId,
-            String startTime, String endTime, ToolContext toolContext) {
+            String startTime, String endTime,
+            @ToolParam(description = ITEM_DAYS_PARAM, required = false) List<WeekDay> days,
+            ToolContext toolContext) {
         log.info("AI agent is adding task {} to routine {} for user: {}", taskId, routineId, userId(toolContext));
         return diaryRoutineService.addTaskToSection(routineId, sectionId, taskId,
-                parseTime(startTime, "startTime"), parseTime(endTime, "endTime"), userId(toolContext));
+                parseTime(startTime, "startTime"), parseTime(endTime, "endTime"), daySet(days),
+                userId(toolContext));
     }
 
     @Tool(description = "Add ONE existing habit to a routine section. Times are HH:mm inside the "
@@ -610,11 +777,44 @@ public class Tools {
             + "If the user has no habit for what they asked for, create it with createUserHabit first "
             + "rather than adding a habit that only looks close")
     DiaryRoutineResponseDTO addHabitToRoutineSection(UUID routineId, UUID sectionId, UUID habitId,
-            String startTime, String endTime, ToolContext toolContext) {
+            String startTime, String endTime,
+            @ToolParam(description = ITEM_DAYS_PARAM, required = false) List<WeekDay> days,
+            ToolContext toolContext) {
         log.info("AI agent is adding habit {} to routine {} for user: {}", habitId, routineId, userId(toolContext));
         return diaryRoutineService.addHabitToSection(routineId, sectionId, habitId,
-                parseTime(startTime, "startTime"), parseTime(endTime, "endTime"), userId(toolContext));
+                parseTime(startTime, "startTime"), parseTime(endTime, "endTime"), daySet(days),
+                userId(toolContext));
     }
+
+    @Tool(description = "Limit ONE routine item to some week days, by its GROUP id (habitGroup/taskGroup "
+            + "id, or a list item's id, from getUserRoutines). The item then shows only on those days, "
+            + "and only when the routine itself is scheduled on them: \"clean the fish tank only on "
+            + "Saturday\" in a Saturday-and-Sunday routine is days [\"Saturday\"]. Send an empty list "
+            + "to make the item run every day the routine does again. Works for daily and list routines")
+    DiaryRoutineResponseDTO setRoutineItemDays(UUID routineId, UUID groupId,
+            @ToolParam(description = "Week days, Monday..Sunday (any letter case; Portuguese day names "
+                    + "work too). Empty list = every day the routine runs") List<WeekDay> days,
+            ToolContext toolContext) {
+        log.info("AI agent is setting the days of group {} in routine {} for user: {}",
+                groupId, routineId, userId(toolContext));
+        Set<WeekDay> wanted = daySet(days);
+        return diaryRoutineService.setItemDays(routineId, groupId,
+                wanted == null ? Set.of() : wanted, userId(toolContext));
+    }
+
+    /** The optional per-item days a tool received, as the set the service takes. */
+    private static Set<WeekDay> daySet(List<WeekDay> days) {
+        if (days == null) {
+            return null;
+        }
+        Set<WeekDay> set = new HashSet<>();
+        days.stream().filter(Objects::nonNull).forEach(set::add);
+        return set;
+    }
+
+    private static final String ITEM_DAYS_PARAM = "Optional. Week days this item runs on, inside the "
+            + "routine's own days (Monday..Sunday, any letter case; Portuguese day names work too). Omit "
+            + "it for an item that runs every day the routine does";
 
     @Tool(description = "Remove ONE item from a routine by its GROUP id (habitGroup/taskGroup id from "
             + "the routine structure, NOT the habit/task id). The habit/task itself is kept. Confirm "
@@ -884,6 +1084,336 @@ public class Tools {
                     return row;
                 })
                 .toList();
+    }
+
+    // Calendar: dated one-off tasks and their reminders
+    //
+    // A calendar task is NOT a Task with a date. A routine task completes only through a routine
+    // check and a one-time one deletes itself the next day, so "pay the bill on Friday" created as
+    // a routine task has no day, no reminder and is gone by the weekend. These tools are the only
+    // way the assistant puts something on a day.
+
+    /** How far back and ahead a title is looked for when the model names no day. */
+    private static final int CALENDAR_LOOKBACK_DAYS = 31;
+    private static final int CALENDAR_LOOKAHEAD_DAYS = 92;
+    /** How many tasks a "which one did you mean" message lists before it stops. */
+    private static final int MAX_CALENDAR_CANDIDATES = 40;
+    private static final DateTimeFormatter LOCAL_MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
+    private static final DateTimeFormatter HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm");
+
+    @Tool(description = "Read the user's calendar over a range of days: calendar tasks (id, title, time, "
+            + "reminder, done), the routine of each day and the goals that end that day. Days with none of "
+            + "these are left out. At most 62 days. Also says how reminders reach this user. Read only")
+    Map<String, Object> getCalendar(
+            @ToolParam(description = "First day as yyyy-MM-dd. Omit for the user's today", required = false) String from,
+            @ToolParam(description = "Last day as yyyy-MM-dd. Omit for six days after the first", required = false) String to,
+            ToolContext toolContext) {
+        User user = loadUser(toolContext);
+        LocalDate askedFrom = parseDate(from, "from");
+        LocalDate askedTo = parseDate(to, "to");
+        LocalDate start = askedFrom != null ? askedFrom
+                : askedTo != null ? askedTo.minusDays(6) : UserDateResolver.today(user);
+        LocalDate end = askedTo != null ? askedTo : start.plusDays(6);
+        log.info("AI agent is reading the calendar for user: {} from {} to {}", user.getId(), start, end);
+
+        CalendarOverviewDTO overview = calendarService.getOverview(user, start, end);
+        ZoneId zone = UserDateResolver.zoneOf(user);
+        List<Map<String, Object>> days = overview.days().stream()
+                .filter(day -> !day.tasks().isEmpty() || !day.routines().isEmpty() || !day.goals().isEmpty())
+                .map(day -> calendarDayRow(day, zone))
+                .toList();
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("today", overview.today().toString());
+        result.put("from", overview.from().toString());
+        result.put("to", overview.to().toString());
+        result.put("days", days);
+        result.put("reminders", reminderChannels(user));
+        return result;
+    }
+
+    @Tool(description = "Put a one-off task on the user's calendar: a day, optionally a time, and a reminder. "
+            + "For anything tied to a date (pay a bill on Friday, dentist tomorrow at 15:00, remind me to...). "
+            + "Not for something that repeats: that is a routine task (createUserTask) inside a routine. "
+            + "Asking twice for the same title, day and time returns the open task already there instead of "
+            + "a copy. No XP until it is completed")
+    Map<String, Object> createCalendarTask(
+            @ToolParam(description = "What to do, 2 to 255 characters, in the user's words") String title,
+            @ToolParam(description = "The day as yyyy-MM-dd. Omit for the user's today", required = false) String date,
+            @ToolParam(description = "The time as HH:mm. Omit for a task with no time, which reminds at the "
+                    + "user's default reminder time", required = false) String time,
+            @ToolParam(description = "How many minutes before the time the reminder comes. The app offers 0, 15, "
+                    + "30, 60, 120 and 1440 (a day before); up to 10080. Omit for none", required = false)
+            Integer advanceMinutes,
+            @ToolParam(description = "A longer note, up to 1000 characters. Omit for none", required = false) String note,
+            ToolContext toolContext) {
+        User user = loadUser(toolContext);
+        LocalDate parsed = parseDate(date, "date");
+        LocalDate day = parsed != null ? parsed : UserDateResolver.today(user);
+        LocalTime at = time == null || time.isBlank() ? null : parseTime(time, "time").truncatedTo(ChronoUnit.MINUTES);
+        CalendarTaskRequestDTO request = valid(new CalendarTaskRequestDTO(title, note, day, at, advanceMinutes));
+        log.info("AI agent is creating a calendar task for user: {} on {}", user.getId(), day);
+
+        // A model that repeats its own call (a retry, a second turn that "makes sure") would
+        // otherwise leave two reminders for one bill. Same title, day and time, still open: the
+        // one already there is the answer.
+        String wanted = request.title().strip();
+        CalendarTaskResponseDTO existing = calendarService.tasksBetween(user, day, day).stream()
+                .filter(task -> !task.completed()
+                        && task.title().equalsIgnoreCase(wanted)
+                        && Objects.equals(task.time(), at))
+                .findFirst()
+                .orElse(null);
+        ZoneId zone = UserDateResolver.zoneOf(user);
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (existing != null) {
+            result.put("success", "This task was already on the calendar; nothing new was created");
+            result.put("task", calendarTaskRow(existing, zone));
+        } else {
+            result.put("success", "Calendar task created");
+            result.put("task", calendarTaskRow(calendarService.create(user, request), zone));
+        }
+        result.put("reminders", reminderChannels(user));
+        return result;
+    }
+
+    @Tool(description = "Change a calendar task, by id or by title. Only send what changes: every field left "
+            + "out keeps its value. Moving the day, the time or the advance notice re-arms the reminder. "
+            + "Done or not is changed with completeCalendarTask, not here")
+    Map<String, Object> editCalendarTask(
+            @ToolParam(description = "The task: its id from getCalendar, or its title as the user said it") String task,
+            @ToolParam(description = "The day the task is on now, as yyyy-MM-dd. Only needed when two tasks "
+                    + "share the title", required = false) String onDate,
+            @ToolParam(description = "New title. Omit to keep it", required = false) String title,
+            @ToolParam(description = "New day as yyyy-MM-dd. Omit to keep it", required = false) String date,
+            @ToolParam(description = "New time as HH:mm. Omit to keep it", required = false) String time,
+            @ToolParam(description = "true takes the time off, leaving a task for the whole day. Omit otherwise",
+                    required = false) Boolean clearTime,
+            @ToolParam(description = "New advance notice in minutes, 0 for none. Omit to keep it", required = false)
+            Integer advanceMinutes,
+            @ToolParam(description = "New note. Omit to keep it", required = false) String note,
+            @ToolParam(description = "true removes the note. Omit otherwise", required = false) Boolean clearNote,
+            ToolContext toolContext) {
+        User user = loadUser(toolContext);
+        CalendarTaskResponseDTO current = resolveCalendarTask(task, onDate, user);
+        log.info("AI agent is editing calendar task {} for user: {}", current.id(), user.getId());
+
+        // PATCH on top of a PUT. The REST body replaces every field, so a null time there means
+        // "untimed"; a model that leaves the time out means "as it was", and reading it that way
+        // is what keeps a renamed dentist appointment at 15:00. Removing is asked for by name.
+        LocalDate newDate = parseDate(date, "date");
+        LocalTime newTime;
+        if (Boolean.TRUE.equals(clearTime)) {
+            newTime = null;
+        } else if (time != null && !time.isBlank()) {
+            newTime = parseTime(time, "time").truncatedTo(ChronoUnit.MINUTES);
+        } else {
+            newTime = current.time();
+        }
+        String newNote = Boolean.TRUE.equals(clearNote) ? null
+                : note != null && !note.isBlank() ? note : current.note();
+        CalendarTaskRequestDTO request = valid(new CalendarTaskRequestDTO(
+                title != null && !title.isBlank() ? title : current.title(),
+                newNote,
+                newDate != null ? newDate : current.date(),
+                newTime,
+                advanceMinutes != null ? advanceMinutes : current.advanceMinutes()));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", "Calendar task updated");
+        result.put("task", calendarTaskRow(calendarService.update(user, current.id(), request),
+                UserDateResolver.zoneOf(user)));
+        return result;
+    }
+
+    @Tool(description = "Mark a calendar task done, or open it again, by id or by title. Done pays the user "
+            + "10 XP and opening it again takes those back. Only when the user says they did it, or asks to "
+            + "undo that. Marking a done task done changes nothing")
+    Map<String, Object> completeCalendarTask(
+            @ToolParam(description = "The task: its id from getCalendar, or its title as the user said it") String task,
+            @ToolParam(description = "The day the task is on, as yyyy-MM-dd. Only needed when two tasks share "
+                    + "the title", required = false) String onDate,
+            @ToolParam(description = "true marks it done, false opens it again. Omit for true", required = false)
+            Boolean done,
+            ToolContext toolContext) {
+        User user = loadUser(toolContext);
+        CalendarTaskResponseDTO current = resolveCalendarTask(task, onDate, user);
+        boolean wanted = done == null || done;
+        ZoneId zone = UserDateResolver.zoneOf(user);
+        Map<String, Object> result = new LinkedHashMap<>();
+
+        // The endpoint toggles. A model asked to "mark it done" on a task that already is would
+        // flip it back open and take the XP away, so the state asked for is compared first.
+        if (current.completed() == wanted) {
+            result.put("success", wanted ? "Already done; nothing changed" : "Already open; nothing changed");
+            result.put("task", calendarTaskRow(current, zone));
+            result.put("xpChange", 0);
+            return result;
+        }
+        log.info("AI agent is marking calendar task {} {} for user: {}", current.id(),
+                wanted ? "done" : "open", user.getId());
+        CalendarTaskCompletionDTO toggled = calendarService.toggleComplete(user, current.id());
+        result.put("success", wanted ? "Calendar task done" : "Calendar task open again");
+        result.put("task", calendarTaskRow(toggled.task(), zone));
+        result.put("xpChange", wanted ? toggled.task().xpAwarded() : -current.xpAwarded());
+        return result;
+    }
+
+    @Tool(description = "Delete a calendar task, by id or by title. XP it already paid stays paid. "
+            + "Confirm with the user first")
+    Map<String, String> deleteCalendarTask(
+            @ToolParam(description = "The task: its id from getCalendar, or its title as the user said it") String task,
+            @ToolParam(description = "The day the task is on, as yyyy-MM-dd. Only needed when two tasks share "
+                    + "the title", required = false) String onDate,
+            ToolContext toolContext) {
+        User user = loadUser(toolContext);
+        CalendarTaskResponseDTO current = resolveCalendarTask(task, onDate, user);
+        log.info("AI agent is deleting calendar task {} for user: {}", current.id(), user.getId());
+        calendarService.delete(user, current.id());
+        return Map.of("success", "Deleted \"" + current.title() + "\" on " + current.date());
+    }
+
+    /**
+     * The calendar task the model meant, from an id or from a title.
+     *
+     * <p>Same reasoning as {@link #resolveGoalId}: a title is something the user said, and models
+     * invent ids. The title is matched in the given day, or about a month back and three months
+     * ahead when no day came, exactly first and then as a unique substring. Two hits is never a
+     * guess: the message lists them so the next call can send the id or the day.
+     */
+    private CalendarTaskResponseDTO resolveCalendarTask(String sent, String onDate, User user) {
+        String trimmed = sent == null ? "" : sent.trim();
+        LocalDate day = parseDate(onDate, "onDate");
+        LocalDate today = UserDateResolver.today(user);
+        List<CalendarTaskResponseDTO> candidates = day != null
+                ? calendarService.tasksBetween(user, day, day)
+                : calendarService.tasksBetween(user,
+                        today.minusDays(CALENDAR_LOOKBACK_DAYS), today.plusDays(CALENDAR_LOOKAHEAD_DAYS));
+
+        if (!trimmed.isEmpty()) {
+            UUID id = parseUuidOrNull(trimmed);
+            if (id != null) {
+                for (CalendarTaskResponseDTO candidate : candidates) {
+                    if (candidate.id().equals(id)) {
+                        return candidate;
+                    }
+                }
+                // An id from getCalendar can sit outside the window titles are matched in.
+                try {
+                    return calendarService.get(user, id);
+                } catch (BusinessException notFound) {
+                    // Falls through to the list of what is there.
+                }
+            } else {
+                List<CalendarTaskResponseDTO> exact = candidates.stream()
+                        .filter(c -> c.title().equalsIgnoreCase(trimmed))
+                        .toList();
+                if (exact.size() == 1) {
+                    return exact.get(0);
+                }
+                String lowered = trimmed.toLowerCase(Locale.ROOT);
+                List<CalendarTaskResponseDTO> hits = !exact.isEmpty() ? exact : candidates.stream()
+                        .filter(c -> c.title().toLowerCase(Locale.ROOT).contains(lowered))
+                        .toList();
+                if (hits.size() == 1) {
+                    return hits.get(0);
+                }
+                if (hits.size() > 1) {
+                    throw new IllegalArgumentException("More than one calendar task matches '" + trimmed
+                            + "'. Send the id, or the day as onDate. They are: " + describeCalendarTasks(hits));
+                }
+            }
+        }
+        String where = day != null ? "on " + day
+                : "between " + today.minusDays(CALENDAR_LOOKBACK_DAYS) + " and " + today.plusDays(CALENDAR_LOOKAHEAD_DAYS);
+        String message = candidates.isEmpty()
+                ? "No calendar task matches '" + trimmed + "': the user has no calendar tasks " + where
+                        + ". Do not invent an id; ask the user, or read another range with getCalendar"
+                : "No calendar task matches '" + trimmed + "' " + where + ". Do not invent an id or create "
+                        + "a replacement. The tasks there are: " + describeCalendarTasks(candidates);
+        throw new BusinessException(ErrorKey.CALENDAR_TASK_NOT_FOUND, message);
+    }
+
+    private static UUID parseUuidOrNull(String value) {
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String describeCalendarTasks(List<CalendarTaskResponseDTO> tasks) {
+        String listed = tasks.stream()
+                .limit(MAX_CALENDAR_CANDIDATES)
+                .map(task -> task.title() + " (" + task.date()
+                        + (task.time() == null ? "" : " " + task.time().format(HOUR_MINUTE))
+                        + (task.completed() ? ", done" : "") + ") -> " + task.id())
+                .collect(Collectors.joining("; "));
+        return tasks.size() > MAX_CALENDAR_CANDIDATES
+                ? listed + "; and " + (tasks.size() - MAX_CALENDAR_CANDIDATES) + " more"
+                : listed;
+    }
+
+    /**
+     * One task as the model reads it. The reminder is given in the user's own clock, because the
+     * stored instant is UTC and a model that reads "12:00Z" tells a person in Sao Paulo the wrong
+     * hour. A done task has no reminder left to describe.
+     */
+    private static Map<String, Object> calendarTaskRow(CalendarTaskResponseDTO task, ZoneId zone) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", task.id());
+        row.put("title", task.title());
+        row.put("date", task.date().toString());
+        row.put("time", task.time() == null ? null : task.time().format(HOUR_MINUTE));
+        if (task.advanceMinutes() > 0) {
+            row.put("advanceMinutes", task.advanceMinutes());
+        }
+        if (task.note() != null) {
+            row.put("note", task.note());
+        }
+        row.put("done", task.completed());
+        if (!task.completed() && task.notifyAt() != null) {
+            row.put("reminderAt", task.notifyAt().atZone(zone).format(LOCAL_MINUTE));
+        }
+        return row;
+    }
+
+    /**
+     * One day of the overview, without the mood. The mood tools carry their own rules about when
+     * a level may be read and talked about, and a calendar read is not where to bypass them.
+     */
+    private static Map<String, Object> calendarDayRow(CalendarDayDTO day, ZoneId zone) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("date", day.date().toString());
+        row.put("weekday", day.date().getDayOfWeek().toString());
+        if (!day.tasks().isEmpty()) {
+            row.put("tasks", day.tasks().stream().map(task -> calendarTaskRow(task, zone)).toList());
+        }
+        if (!day.routines().isEmpty()) {
+            row.put("routines", day.routines().stream().map(Tools::calendarRoutineLine).toList());
+        }
+        if (!day.goals().isEmpty()) {
+            row.put("goalsEnding", day.goals().stream()
+                    .map(goal -> goal.name() + (goal.complete() ? " (complete)" : ""))
+                    .toList());
+        }
+        return row;
+    }
+
+    private static String calendarRoutineLine(CalendarRoutineDTO routine) {
+        if (routine.source() == CalendarRoutineSource.SNAPSHOT && routine.totalItems() != null) {
+            return routine.name() + ": " + routine.checkedItems() + " of " + routine.totalItems() + " done";
+        }
+        return routine.name() + ": scheduled";
+    }
+
+    private Map<String, Object> reminderChannels(User user) {
+        ReminderSettings settings = notificationPreferencesService.reminderSettings(user.getId());
+        Map<String, Object> channels = new LinkedHashMap<>();
+        channels.put("browser", settings.web());
+        channels.put("email", settings.email());
+        channels.put("defaultTime", settings.defaultTime().format(HOUR_MINUTE));
+        return channels;
     }
 
     // Quick notes (the Ideas board)

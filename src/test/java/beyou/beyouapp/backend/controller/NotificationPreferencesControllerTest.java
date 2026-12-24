@@ -52,7 +52,29 @@ class NotificationPreferencesControllerTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.engagementEmail").value(true))
                 .andExpect(jsonPath("$.reminderEmail").value(true))
                 .andExpect(jsonPath("$.reminderWeb").value(true))
-                .andExpect(jsonPath("$.reminderDefaultTime").value("09:00"));
+                .andExpect(jsonPath("$.reminderDefaultTime").value("09:00"))
+                .andExpect(jsonPath("$.secondBrainEmail").value(false));
+    }
+
+    /** The Second Brain page sends this one field, and the settings screen reads it back. */
+    @Test
+    void theSecondBrainSwitchTravelsAsSecondBrainEmail() throws Exception {
+        mockMvc.perform(put("/notification/preferences")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"secondBrainEmail\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.secondBrainEmail").value(true))
+                .andExpect(jsonPath("$.engagementEmail").value(true))
+                .andExpect(jsonPath("$.reminderEmail").value(true));
+
+        mockMvc.perform(put("/notification/preferences")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"engagementEmail\":false}"))
+                .andExpect(jsonPath("$.secondBrainEmail").value(true))
+                .andExpect(jsonPath("$.engagementEmail").value(false));
+
+        mockMvc.perform(get("/notification/preferences"))
+                .andExpect(jsonPath("$.secondBrainEmail").value(true));
     }
 
     /** What every client that predates the calendar sends. */

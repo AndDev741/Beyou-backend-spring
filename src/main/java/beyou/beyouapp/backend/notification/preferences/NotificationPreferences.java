@@ -23,7 +23,8 @@ import lombok.ToString;
 
 /**
  * Whether this account may be sent engagement mail, and the token that turns it off
- * from inside a message. Since V40, also how calendar reminders reach it.
+ * from inside a message. Since V40, also how calendar reminders reach it, and since V49
+ * whether Second Brain may mail it.
  *
  * <p>One row per user, keyed by the user's own id — see {@code V24} for why this is a
  * table of its own rather than two columns on {@link User}, and why the token is stored
@@ -32,7 +33,8 @@ import lombok.ToString;
  * <p><b>Absence means the default.</b> No row is written until something needs one, so
  * every reader has to treat a missing row as "opted in, no token yet" rather than as
  * "opted out". {@link NotificationPreferencesService} is the only place that decision
- * lives; nothing else should query this repository directly.
+ * lives; nothing else should query this repository directly. The one switch whose default
+ * is off is {@link #secondBrainEmail}, and a missing row reads as off for it too.
  */
 @Entity
 @Table(name = "notification_preferences")
@@ -85,6 +87,16 @@ public class NotificationPreferences {
     /** The time an untimed calendar task reminds at. Must agree with the V40 column default. */
     @Column(name = "reminder_default_time", nullable = false)
     private LocalTime reminderDefaultTime = ReminderSettings.DEFAULTS.defaultTime();
+
+    /**
+     * Second Brain mail: the week's closing and a question when the person drifts. Off until
+     * the person turns it on, the opposite of the switches above, because it is mail about
+     * what Beyou concluded about them and not a reminder they set. Must agree with the V49
+     * column default, and with what {@link NotificationPreferencesService#secondBrainEmail}
+     * answers for an account with no row.
+     */
+    @Column(name = "second_brain_email", nullable = false)
+    private boolean secondBrainEmail = false;
 
     /**
      * The unguessable value an unsubscribe link carries. Never logged, and never sent

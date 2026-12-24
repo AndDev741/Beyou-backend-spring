@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +54,7 @@ import beyou.beyouapp.backend.domain.notebook.dto.PageSearchHitDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.ReviewSummaryDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.SetStatusRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.StatusChangeResponseDTO;
+import beyou.beyouapp.backend.domain.notebook.dto.ArchivedTopicDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.TopicDueDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.TopicLinksRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.TopicSummaryDTO;
@@ -60,6 +62,10 @@ import beyou.beyouapp.backend.domain.notebook.dto.TreeItemDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.TreeResponseDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.UpdateContentRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.dto.UpdatePageRequestDTO;
+import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycle;
+import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleRepository;
+import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleTopic;
+import beyou.beyouapp.backend.domain.notebook.cycle.StudyCycleTopicRepository;
 import beyou.beyouapp.backend.domain.notebook.source.NotebookSourceRepository;
 import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.ErrorKey;
@@ -92,6 +98,8 @@ public class NotebookPageService {
     private final HabitRepository habitRepository;
     private final NotebookOwnership ownership;
     private final NotebookProgressService progressService;
+    private final StudyCycleTopicRepository cycleTopicRepository;
+    private final StudyCycleRepository cycleRepository;
     private final EntityManager entityManager;
 
     // ------------------------------------------------------------------ home
@@ -104,8 +112,11 @@ public class NotebookPageService {
         Map<UUID, Integer> dueByPage = counts(cardRepository.countDueByPage(userId, today));
         Map<UUID, Integer> sourcesByPage = counts(sourceRepository.countByPage(userId));
 
+        // An archived topic leaves the list, the review counts and "continue studying", and is
+        // listed apart so it can be opened or brought back. See V54.
         List<NotebookPage> topics = graph.pages().stream()
                 .filter(NotebookPage::isTopic)
+                .filter(t -> !t.archived())
                 .sorted(Comparator.comparing(NotebookPage::getUpdatedAt).reversed())
                 .toList();
         List<UUID> topicIds = topics.stream().map(NotebookPage::getId).toList();
@@ -152,6 +163,7 @@ public class NotebookPageService {
 
         ContinueDTO continueStudying = graph.pages().stream()
                 .filter(p -> p.getLastOpenedAt() != null)
+                .filter(p -> !inArchivedTopic(graph, p))
                 .max(Comparator.comparing(NotebookPage::getLastOpenedAt))
                 .map(p -> {
                     NotebookPage topic = p.isTopic() ? p : graph.page(p.getTopicId());
@@ -174,7 +186,14 @@ public class NotebookPageService {
         int streak = ReviewStreak.count(
                 reviewRepository.reviewDaysSince(userId, today.minusDays(ReviewStreak.LOOKBACK_DAYS)), today);
 
-        return new HomeResponseDTO(summaries, continueStudying, new ReviewSummaryDTO(due, byTopic, streak));
+        List<ArchivedTopicDTO> archived = graph.pages().stream()
+                .filter(p -> p.isTopic() && p.archived())
+                .sorted(Comparator.comparing(NotebookPage::getArchivedAt).reversed())
+                .map(t -> new ArchivedTopicDTO(t.getId(), t.getTitle(), t.getIcon(),
+                        graph.progressOf(t.getId()), dueByTopic.getOrDefault(t.getId(), 0), t.getArchivedAt()))
+                .toList();
+
+        return new HomeResponseDTO(summaries, continueStudying, new ReviewSummaryDTO(due, byTopic, streak), archived);
     }
 
     // ---------------------------------------------------------------- create
@@ -249,7 +268,8 @@ public class NotebookPageService {
                 (int) cardRepository.countByPageIdAndDueOnLessThanEqual(page.getId(), today),
                 sources,
                 page.getUpdatedAt(),
-                page.getContentRevision());
+                page.getContentRevision(),
+                topic == null ? null : topic.getArchivedAt());
     }
 
     @Transactional(readOnly = true)
@@ -303,11 +323,65 @@ public class NotebookPageService {
         Set<UUID> topicIds = new HashSet<>();
         hits.forEach(p -> topicIds.add(p.rootId()));
         Map<UUID, String> topicTitles = new HashMap<>();
-        pageRepository.findByIdIn(topicIds).forEach(t -> topicTitles.put(t.getId(), t.getTitle()));
+        Set<UUID> archivedTopics = new HashSet<>();
+        pageRepository.findByIdIn(topicIds).forEach(t -> {
+            topicTitles.put(t.getId(), t.getTitle());
+            if (t.archived()) archivedTopics.add(t.getId());
+        });
+        // A page of an archived topic is not offered to link (the pickers are the only callers).
         return hits.stream()
+                .filter(p -> !archivedTopics.contains(p.rootId()))
                 .map(p -> new PageSearchHitDTO(p.getId(), p.getTitle(), p.getIcon(), p.getKind(),
                         p.rootId(), topicTitles.get(p.rootId())))
                 .toList();
+    }
+
+    // --------------------------------------------------------------- archive
+
+    /**
+     * Archive or bring back a topic. {@code archived} is the state to be in, not a toggle, so a
+     * repeated request changes nothing.
+     *
+     * <p>Archiving puts the topic away: it leaves the home's list, its cards leave the general
+     * review (they stay reviewable from inside it), Second Brain stops reading it, and its pages
+     * are not offered to link. Nothing inside it changes. It is refused while an active study
+     * cycle plans the topic or a page inside it, because the cycle would keep handing out blocks
+     * for something the person put away; the details name that cycle so the client can say which.
+     */
+    @Transactional
+    public void setArchived(User user, UUID topicId, boolean archived) {
+        NotebookPage topic = ownership.topic(user.getId(), topicId);
+        if (topic.archived() == archived) return;
+        if (archived) {
+            refuseWhileInCycle(user, topic);
+            topic.setArchivedAt(Instant.now());
+        } else {
+            topic.setArchivedAt(null);
+        }
+    }
+
+    private void refuseWhileInCycle(User user, NotebookPage topic) {
+        List<StudyCycleTopic> held = cycleTopicRepository.findActiveByUserId(user.getId());
+        if (held.isEmpty()) return;
+        Map<UUID, NotebookPage> subjects = new HashMap<>();
+        pageRepository.findByIdIn(held.stream().map(StudyCycleTopic::getTopicId).toList())
+                .forEach(p -> subjects.put(p.getId(), p));
+        for (StudyCycleTopic subject : held) {
+            NotebookPage page = subjects.get(subject.getTopicId());
+            if (page == null || !topic.getId().equals(page.rootId())) continue;
+            String cycleName = cycleRepository.findById(subject.getCycleId()).map(StudyCycle::getName).orElse("");
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("cycleId", subject.getCycleId().toString());
+            details.put("cycleName", cycleName);
+            throw new BusinessException(ErrorKey.NOTEBOOK_TOPIC_IN_CYCLE,
+                    "The study cycle \"" + cycleName + "\" plans this topic", details);
+        }
+    }
+
+    /** Whether the page's topic is archived. */
+    static boolean inArchivedTopic(ProgressGraph graph, NotebookPage page) {
+        NotebookPage topic = page.isTopic() ? page : graph.page(page.getTopicId());
+        return topic != null && topic.archived();
     }
 
     // ---------------------------------------------------------------- update
@@ -354,9 +428,11 @@ public class NotebookPageService {
     }
 
     /**
-     * "Save to page": markdown and a diagram from the study room or the assistant, appended to the
-     * document as blocks, markdown first. The diagram is cleaned here, on the one path every
-     * append takes, so neither client nor the assistant can store one the editors cannot draw.
+     * "Save to page": markdown and a diagram from the study room or the assistant, and a book quote
+     * from the reader ("To notes"), appended to the document as blocks in that order. The diagram
+     * is cleaned here, on the one path every append takes, so neither client nor the assistant can
+     * store one the editors cannot draw. A quote's book must be one of the person's sources; its
+     * title is taken from the source, not from the client.
      */
     @Transactional
     public PageResponseDTO append(User user, UUID pageId, AppendRequestDTO request) {
@@ -365,10 +441,19 @@ public class NotebookPageService {
         DiagramSpec diagram = request.diagram() == null ? null : DiagramSanitizer.clean(request.diagram())
                 .orElseThrow(() -> new BusinessException(ErrorKey.INVALID_REQUEST,
                         "A diagram needs at least two nodes with a label"));
-        if (markdown == null && diagram == null) {
-            throw new BusinessException(ErrorKey.INVALID_REQUEST, "Send markdown, a diagram, or both");
+        MarkdownBlocks.BookQuote quote = null;
+        if (request.bookQuote() != null) {
+            var source = ownership.source(user.getId(), request.bookQuote().sourceId());
+            var color = request.bookQuote().color() == null
+                    ? beyou.beyouapp.backend.domain.notebook.book.HighlightColor.YELLOW : request.bookQuote().color();
+            quote = new MarkdownBlocks.BookQuote(source.getId(), request.bookQuote().pageNumber(), color.name(),
+                    source.getTitle(), request.bookQuote().text());
         }
-        rewriteContent(pageId, existing -> MarkdownBlocks.append(existing, markdown, diagram));
+        if (markdown == null && diagram == null && quote == null) {
+            throw new BusinessException(ErrorKey.INVALID_REQUEST, "Send markdown, a diagram or a book quote");
+        }
+        MarkdownBlocks.BookQuote bookQuote = quote;
+        rewriteContent(pageId, existing -> MarkdownBlocks.append(existing, markdown, diagram, bookQuote));
         return page(user, pageId, false);
     }
 

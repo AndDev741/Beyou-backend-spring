@@ -30,6 +30,7 @@ import beyou.beyouapp.backend.domain.notebook.NotebookOwnership;
 import beyou.beyouapp.backend.domain.notebook.NotebookPage;
 import beyou.beyouapp.backend.domain.notebook.NotebookPageRepository;
 import beyou.beyouapp.backend.domain.notebook.NotebookStatus;
+import beyou.beyouapp.backend.domain.notebook.board.NotebookBoardEdgeRepository;
 import beyou.beyouapp.backend.domain.notebook.board.NotebookBoardNodeRepository;
 import beyou.beyouapp.backend.domain.notebook.card.NotebookCardRepository;
 import beyou.beyouapp.backend.domain.notebook.cycle.dto.BlockPatchDTO;
@@ -124,6 +125,7 @@ public class StudyCycleService {
     private final NotebookOwnership ownership;
     private final NotebookPageRepository pageRepository;
     private final NotebookBoardNodeRepository nodeRepository;
+    private final NotebookBoardEdgeRepository edgeRepository;
     private final NotebookStudyOutputRepository outputRepository;
     private final NotebookCardRepository cardRepository;
     private final FocusCycleRepository focusCycleRepository;
@@ -622,7 +624,7 @@ public class StudyCycleService {
     // ============================================================ internals
 
     NotebookFacts facts(UUID userId) {
-        return new NotebookFacts(userId, pageRepository, nodeRepository, outputRepository, cardRepository);
+        return new NotebookFacts(userId, pageRepository, nodeRepository, edgeRepository, outputRepository, cardRepository);
     }
 
     private StudyLap currentLapOf(StudyCycle cycle) {
@@ -801,6 +803,17 @@ public class StudyCycleService {
             }
             if (!page.getUser().getId().equals(user.getId())) {
                 throw new BusinessException(ErrorKey.NOTEBOOK_PAGE_NOT_OWNED, "Notebook page does not belong to the user");
+            }
+        }
+        // An archived topic is put away, and archiving one is refused while a cycle plans it
+        // (NotebookPageService.setArchived); this is the other half, so no cycle can start
+        // planning one afterwards.
+        Set<UUID> roots = new HashSet<>();
+        pages.values().forEach(p -> roots.add(p.rootId()));
+        for (NotebookPage root : pageRepository.findByIdIn(roots)) {
+            if (root.archived()) {
+                throw new BusinessException(ErrorKey.NOTEBOOK_TOPIC_ARCHIVED,
+                        "\"" + root.getTitle() + "\" is archived", Map.of("topicId", root.getId().toString()));
             }
         }
 

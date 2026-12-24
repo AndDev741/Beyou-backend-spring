@@ -1,6 +1,5 @@
 package beyou.beyouapp.backend.domain.notebook.source;
 
-import java.io.IOException;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -16,6 +15,10 @@ import org.springframework.web.multipart.MultipartFile;
 import beyou.beyouapp.backend.domain.notebook.NotebookOwnership;
 import beyou.beyouapp.backend.domain.notebook.NotebookPage;
 import beyou.beyouapp.backend.domain.notebook.NotebookPageRepository;
+import beyou.beyouapp.backend.domain.notebook.ai.NotebookTransactions;
+import beyou.beyouapp.backend.domain.notebook.book.AfterCommit;
+import beyou.beyouapp.backend.domain.notebook.book.BookFileStore;
+import beyou.beyouapp.backend.domain.notebook.book.BookUploads;
 import beyou.beyouapp.backend.domain.notebook.source.dto.AddLinkRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.source.dto.AddTextRequestDTO;
 import beyou.beyouapp.backend.domain.notebook.source.dto.PassageDTO;
@@ -24,6 +27,7 @@ import beyou.beyouapp.backend.exceptions.BusinessException;
 import beyou.beyouapp.backend.exceptions.ErrorKey;
 import beyou.beyouapp.backend.user.User;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * The sources attached to pages, and which of them a page can read.
@@ -34,11 +38,11 @@ import lombok.RequiredArgsConstructor;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class NotebookSourceService {
 
     /** Sources attached to one page. The scope adds the ancestors' on top. */
     public static final int MAX_SOURCES_PER_PAGE = 20;
-    public static final int MAX_PDF_BYTES = LinkFetcher.MAX_PDF_BYTES;
 
     private final NotebookSourceRepository sourceRepository;
     private final NotebookPageRepository pageRepository;
@@ -46,6 +50,9 @@ public class NotebookSourceService {
     private final SourceIngestionService ingestion;
     private final LinkFetcher linkFetcher;
     private final SourceChunkStore chunkStore;
+    private final BookUploads uploads;
+    private final BookFileStore files;
+    private final NotebookTransactions tx;
 
     @Transactional(readOnly = true)
     public List<SourceDTO> list(User user, UUID pageId) {
@@ -77,28 +84,55 @@ public class NotebookSourceService {
         return scope;
     }
 
-    @Transactional
+    /**
+     * A PDF from the person's device. The file is kept for the book reader: copied to disk while
+     * the request is in flight (outside any transaction, so a 60 MB copy holds no connection),
+     * the row written with its size and hash, and only after that commits is the file moved into
+     * place and the read queued. Not {@code @Transactional} for that reason.
+     */
     public SourceDTO addPdf(User user, UUID pageId, MultipartFile file) {
-        NotebookPage page = attachable(user, pageId);
-        if (file == null || file.isEmpty()) {
-            throw new BusinessException(ErrorKey.NOTEBOOK_SOURCE_UNREADABLE, "No file was sent");
-        }
-        if (file.getSize() > MAX_PDF_BYTES) {
-            throw new BusinessException(ErrorKey.NOTEBOOK_SOURCE_TOO_LARGE, "The PDF must be under 15 MB");
-        }
-        byte[] bytes;
+        // The cheap refusals first, so a page that is full or an account at its quota does not
+        // copy 60 MB just to be told no.
+        tx.read(() -> {
+            attachable(user, pageId);
+            uploads.checkQuota(user.getId(), file == null ? 0 : file.getSize(), 0);
+            return null;
+        });
+        BookFileStore.TempFile temp = uploads.receive(file);
         try {
-            bytes = file.getBytes();
-        } catch (IOException unreadable) {
-            throw new BusinessException(ErrorKey.NOTEBOOK_SOURCE_UNREADABLE, "The upload could not be read");
+            return tx.write(() -> {
+                NotebookPage page = attachable(user, pageId);
+                uploads.checkQuota(user.getId(), temp.size(), 0);
+                NotebookSource source = build(page, NotebookSourceKind.PDF, titleFromFilename(file.getOriginalFilename()), null);
+                source.setFileSize(temp.size());
+                source.setFileSha256(temp.sha256());
+                sourceRepository.save(source);
+                storeAfterCommit(temp, user.getId(), source.getId());
+                return toDto(source, page, false);
+            });
+        } catch (RuntimeException refused) {
+            files.discard(temp);
+            throw refused;
         }
-        // The magic number, not the client's content type: a browser will call anything a PDF.
-        if (bytes.length < 5 || !new String(bytes, 0, 5, java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-")) {
-            throw new BusinessException(ErrorKey.NOTEBOOK_SOURCE_UNREADABLE, "The file is not a PDF");
-        }
-        NotebookSource source = newSource(page, NotebookSourceKind.PDF, titleFromFilename(file.getOriginalFilename()), null);
-        ingestion.submit(source.getId(), user.getId(), new SourceIngestionService.PdfPayload(bytes));
-        return toDto(source, page, false);
+    }
+
+    /**
+     * After the row commits: the file into place, then the read. A file that cannot be put in
+     * place leaves the row saying it has none, FAILED, so nobody is offered a book that is not
+     * there. Shared by the upload and by attaching a file to an old source.
+     */
+    public void storeAfterCommit(BookFileStore.TempFile temp, UUID userId, UUID sourceId) {
+        AfterCommit.run(() -> {
+            try {
+                files.promote(temp, userId, sourceId);
+            } catch (RuntimeException failed) {
+                log.error("Could not store the book of source {}", sourceId, failed);
+                files.discard(temp);
+                ingestion.markFileLost(sourceId);
+                return;
+            }
+            ingestion.enqueueComplete(sourceId, userId);
+        });
     }
 
     @Transactional
@@ -128,9 +162,15 @@ public class NotebookSourceService {
         return toDto(source, pageRepository.findById(source.getPageId()).orElse(null), false);
     }
 
+    /** The row now, and its stored book once the delete has committed. */
     @Transactional
     public void delete(User user, UUID sourceId) {
-        sourceRepository.delete(owned(user, sourceId));
+        NotebookSource source = owned(user, sourceId);
+        UUID owner = source.getUser().getId();
+        sourceRepository.delete(source);
+        if (source.getKind() == NotebookSourceKind.PDF) {
+            AfterCommit.run(() -> files.delete(owner, sourceId));
+        }
     }
 
     @Transactional(readOnly = true)
@@ -145,6 +185,12 @@ public class NotebookSourceService {
         return new PassageDTO(source.getId(), source.getTitle(), source.getKind(), source.getUrl(),
                 chunk.id(), chunk.pageNumber(), chunk.content(),
                 around.get(chunk.ordinal() - 1), around.get(chunk.ordinal() + 1));
+    }
+
+    /** One of this user's sources by id, whatever its status, for labelling a pinned passage. */
+    @Transactional(readOnly = true)
+    public java.util.Optional<NotebookSource> byIdForUser(User user, UUID sourceId) {
+        return sourceRepository.findById(sourceId).filter(s -> s.getUser().getId().equals(user.getId()));
     }
 
     /** Titles of these sources, for labelling citations. */
@@ -164,6 +210,10 @@ public class NotebookSourceService {
     }
 
     private NotebookSource newSource(NotebookPage page, NotebookSourceKind kind, String title, String url) {
+        return sourceRepository.save(build(page, kind, title, url));
+    }
+
+    private static NotebookSource build(NotebookPage page, NotebookSourceKind kind, String title, String url) {
         Instant now = Instant.now();
         NotebookSource source = new NotebookSource();
         source.setUser(page.getUser());
@@ -174,7 +224,7 @@ public class NotebookSourceService {
         source.setStatus(NotebookSourceStatus.PENDING);
         source.setCreatedAt(now);
         source.setUpdatedAt(now);
-        return sourceRepository.save(source);
+        return source;
     }
 
     private NotebookSource owned(User user, UUID sourceId) {
@@ -192,10 +242,11 @@ public class NotebookSourceService {
         return name.isEmpty() ? "Untitled PDF" : name;
     }
 
-    static SourceDTO toDto(NotebookSource s, NotebookPage page, boolean inherited) {
+    public static SourceDTO toDto(NotebookSource s, NotebookPage page, boolean inherited) {
         return new SourceDTO(s.getId(), s.getPageId(), page == null ? null : page.getTitle(), inherited,
                 s.getKind(), s.getTitle(), s.getUrl(), s.getStatus(), s.getProgress(), s.getErrorKey(),
-                s.isEnabled(), s.getPageCount(), s.getCharCount(), s.getCreatedAt());
+                s.isEnabled(), s.getPageCount(), s.getCharCount(), s.getCreatedAt(),
+                s.hasFile(), s.getFileSize(), s.getFileSha256(), s.getReadingPage());
     }
 
     /** The ids of these sources, for the retriever. */
