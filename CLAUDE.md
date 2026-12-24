@@ -111,7 +111,7 @@ Profile overlays:
 - `application-test.yml` also turns the calendar reminder mail off (`calendar.reminders.email-enabled: false`); the tests drive `CalendarReminderEmailService` directly
 - `application-test.yml` turns the Second Brain coach pass off as well (`second-brain.coach.enabled: false`); the tests drive `SecondBrainCoachService.considerAccount` directly
 - `application-test.yml` sets `connections.google.fake: true`, `connections.befree.fake: true` and `connections.notion.fake: true` too, so no test can reach Google, beFree or Notion (beFree and Notion stay administrators-only there, and the tests promote an account in memory), and `agent.pass.enabled: false`; the tests call `AgentPassService.run` directly. It also sets `push.fake: true` with the reminder timer off; the tests call `PushService.remind`
-- `application-prod.yml` — `ddl-auto: validate`, CORS wildcard rejected, Swagger off, actuator localhost-only
+- `application-prod.yml` — `ddl-auto: validate`, CORS wildcard rejected, `/v3/api-docs` off, actuator localhost-only
 
 ## Known Issues & Security (re-checked 2026-05-24)
 
