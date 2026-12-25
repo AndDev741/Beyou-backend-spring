@@ -102,6 +102,10 @@ All domain entities (categories, habits, tasks, goals, routines) belong to a `Us
 
 The `User` entity cascades deletes to all owned entities.
 
+## API spec
+
+`openapi.json` at the repo root is the generated spec, committed (2026-12-25). `ApiDocsEndpointTest` fails when a route or DTO changed and the file did not. Refresh it with `./mvnw test -Dtest=ApiDocsEndpointTest -Dopenapi.write=true`, then run `npm --workspace @beyou/contracts run refresh` in Beyou-Frontend, whose CI compares its copy with this one. `/e2e/**` is left out because those controllers never run in prod. springdoc keeps one schema per simple class name, so nested records that share a name (`Day`) need `@Schema(name = ...)`.
+
 ## Configuration
 
 Config is in `application.yaml` (not `.properties`). Environment variables are required — see `envExample` for the full list. Key ones: `TOKEN_SECRET`, `GOOGLE_CLIENT_ID/SECRET`, `COOKIE_SECURE`, `CORS_ALLOWED_PATTERN`, `FRONTEND_URL`, `MAIL_*`.
