@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,15 +28,35 @@ import beyou.beyouapp.backend.domain.connections.ConnectionLevel;
 import beyou.beyouapp.backend.domain.connections.GoogleConnectionService;
 import beyou.beyouapp.backend.user.User;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 /** What an agent that got in can say, and what it is answered. */
 class McpServerIT extends McpITBase {
 
     private static final String VERSION = "2026-07-28";
 
+    private static final Path TOOLS_FILE = Path.of("mcp-tools.json");
+
     @Autowired GoogleConnectionService google;
+    @Autowired McpToolCatalog catalog;
 
     // ---- the tools ----
+
+    @Test
+    @DisplayName("mcp-tools.json lists every tool the way the server describes it, for the server's API map to read")
+    void theCommittedToolListIsTheOneTheCodeProduces() throws Exception {
+        String generated = JsonMapper.builder()
+                .enable(SerializationFeature.INDENT_OUTPUT, SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .build()
+                .writeValueAsString(catalog.entries().stream().map(McpServer::describe).toList()) + "\n";
+        if (Boolean.getBoolean("openapi.write")) {
+            Files.writeString(TOOLS_FILE, generated);
+        }
+        assertThat(Files.readString(TOOLS_FILE))
+                .as("mcp-tools.json is stale. Run: ./mvnw test -Dtest=McpServerIT -Dopenapi.write=true")
+                .isEqualTo(generated);
+    }
 
     @Test
     @DisplayName("an agent allowed everything is offered every tool the assistant has, minus the two that draw in its chat")

@@ -196,7 +196,7 @@ public class McpServer {
         return result;
     }
 
-    private static Map<String, Object> describe(Entry entry) {
+    static Map<String, Object> describe(Entry entry) {
         Map<String, Object> tool = new LinkedHashMap<>();
         tool.put("name", entry.name());
         tool.put("title", entry.title());

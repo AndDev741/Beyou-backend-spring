@@ -140,6 +140,12 @@ The same spec is committed as [`openapi.json`](openapi.json). The frontend's CI 
 ./mvnw test -Dtest=ApiDocsEndpointTest -Dopenapi.write=true
 ```
 
+[`mcp-tools.json`](mcp-tools.json) lists the tools `/mcp` offers, written the same way by `McpServerIT`:
+
+```bash
+./mvnw test -Dtest=McpServerIT -Dopenapi.write=true
+```
+
 Two DTOs with nested records of the same name (`Day`, `Item`) end up as one schema. Give the second one its own name with `@Schema(name = "...")`.
 
 ### Endpoint groups
