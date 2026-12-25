@@ -1,5 +1,6 @@
 package beyou.beyouapp.backend.domain.checkday.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -33,6 +34,8 @@ public record CheckDayResponseDTO(
 ) {
 
     /** One day and how it ended. */
+    // Named for the spec: two other DTOs have a Day of their own, and the generator keeps one per name
+    @Schema(name = "CheckDay")
     public record Day(LocalDate day, Outcome outcome) {}
 
     /**

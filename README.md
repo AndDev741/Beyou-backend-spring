@@ -134,6 +134,14 @@ POST http://localhost:8099/api/v1/auth/login
 
 The Actuator/management server runs separately on port `9091` and is **not** versioned — `/actuator/health` stays at the root. The generated OpenAPI spec is served in non-production profiles at `/api/v1/v3/api-docs`.
 
+The same spec is committed as [`openapi.json`](openapi.json). The frontend's CI compares its contract types with it, and `ApiDocsEndpointTest` fails when it is stale. After changing a route or a DTO, write it again:
+
+```bash
+./mvnw test -Dtest=ApiDocsEndpointTest -Dopenapi.write=true
+```
+
+Two DTOs with nested records of the same name (`Day`, `Item`) end up as one schema. Give the second one its own name with `@Schema(name = "...")`.
+
 ### Endpoint groups
 
 | Base path | Responsibility |
