@@ -5,6 +5,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
@@ -15,6 +20,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -45,6 +51,9 @@ class ApiDocsEndpointTest extends AbstractIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private List<SecurityFilterChain> chains;
+
     @Test
     void generatesTheSpecWithRoutesAndSchemas() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
@@ -64,11 +73,36 @@ class ApiDocsEndpointTest extends AbstractIntegrationTest {
                 .isEqualTo(generated);
     }
 
+    @Test
+    void saysWhichRoutesNeedATokenAndWhichOne() throws Exception {
+        JsonNode paths = JSON.readTree(spec()).path("paths");
+        assertThat(paths.at("/~1auth~1login/post/security")).isEmpty();
+        assertThat(paths.at("/~1docs~1blog~1topics~1{key}/get/security")).isEmpty();
+        assertThat(paths.at("/~1mcp/post/security/0").has("agentToken")).isTrue();
+        // Without one of its own a route has the security at the top, the access token.
+        assertThat(paths.at("/~1habit/get").has("security")).isFalse();
+        assertThat(paths.at("/~1auth~1oidc~1{provider}~1link/post").has("security")).isFalse();
+    }
+
+    /** Whether SecurityConfig lets somebody without a token through. */
+    private boolean open(String method, String path) {
+        var request = new MockHttpServletRequest(method.toUpperCase(), path.replaceAll("[{}]", ""));
+        var nobody = new AnonymousAuthenticationToken("spec", "nobody", AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS"));
+        return chains.stream().filter(chain -> chain.matches(request)).findFirst().orElseThrow().getFilters().stream()
+                .filter(AuthorizationFilter.class::isInstance).map(AuthorizationFilter.class::cast).findFirst().orElseThrow()
+                .getAuthorizationManager().authorize(() -> nobody, request).isGranted();
+    }
+
     private String spec() throws Exception {
         byte[] body = mockMvc.perform(get("/v3/api-docs")).andReturn().getResponse().getContentAsByteArray();
         JsonNode root = JSON.readTree(new String(body, StandardCharsets.UTF_8));
         // The host the test happened to answer on. Every route sits under /api/v1 (server.servlet.context-path).
         ((ObjectNode) root).putArray("servers").addObject().put("url", "/api/v1");
+        root.path("paths").properties().forEach(route -> route.getValue().properties().forEach(operation -> {
+            if (open(operation.getKey(), route.getKey())) {
+                ((ObjectNode) operation.getValue()).putArray("security");
+            }
+        }));
         return JSON.writeValueAsString(root) + "\n";
     }
 }
