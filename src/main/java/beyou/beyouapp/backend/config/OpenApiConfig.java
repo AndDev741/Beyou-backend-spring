@@ -26,7 +26,11 @@ public class OpenApiConfig {
                 .components(new Components().addSecuritySchemes("accessToken", new SecurityScheme()
                         .type(SecurityScheme.Type.HTTP)
                         .scheme("bearer")
-                        .bearerFormat("JWT")))
+                        .bearerFormat("JWT"))
+                        .addSecuritySchemes("agentToken", new SecurityScheme()
+                                .type(SecurityScheme.Type.HTTP)
+                                .scheme("bearer")
+                                .description("From /oauth/token. Opens /mcp and nothing else.")))
                 .addSecurityItem(new SecurityRequirement().addList("accessToken"));
     }
 }

@@ -1,5 +1,6 @@
 package beyou.beyouapp.backend.controllers;
 
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -21,6 +22,7 @@ import lombok.RequiredArgsConstructor;
  */
 @RestController
 @RequestMapping("/mcp")
+@SecurityRequirement(name = "agentToken")
 @RequiredArgsConstructor
 public class McpController {
 
