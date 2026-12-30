@@ -121,6 +121,8 @@ docker build --target runtime -t beyou-backend .
 docker run -p 8099:8099 -p 9091:9091 --env-file .env beyou-backend
 ```
 
+The `runtime` build also starts the app once against a throwaway Postgres and stores its loaded classes in an [AOT cache](docker/aot/cache.options), which saves about 100 MB of memory and halves the start-up time. That step adds a minute or two and needs about 3 GB of memory. The traffic it learns from is in [`docker/aot/train.py`](docker/aot/train.py).
+
 > [!TIP]
 > For a full local stack (PostgreSQL + backend + frontend with hot reload), use the orchestration scripts in the sibling `Beyou-dev-env` repository (`./scripts/up-dev.sh`).
 

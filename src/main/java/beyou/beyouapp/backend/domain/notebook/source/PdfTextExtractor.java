@@ -24,7 +24,7 @@ import beyou.beyouapp.backend.exceptions.ErrorKey;
  *
  * <p>Two ways in. A PDF a link pointed at (15 MB at most, see {@code LinkFetcher}) is read from
  * memory, and only its text survives. A book stored for the reader is read from its file on disk
- * with PDFBox's temp-file stream cache, so a 60 MB book is never assembled in a heap of 384 MiB;
+ * with PDFBox's temp-file stream cache, so a 60 MB book is never assembled in a heap of 256 MiB;
  * that read can also start part way, which is how an old source whose reading stopped at page 800
  * gets the rest of its pages without its first 800 being chunked again.
  *

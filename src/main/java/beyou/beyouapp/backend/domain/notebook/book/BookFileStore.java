@@ -31,7 +31,7 @@ public interface BookFileStore {
 
     /**
      * Copies {@code in} to a new temporary file, computing its size and SHA-256 on the way.
-     * Never holds the content in memory: a book can be 60 MB and the heap is 384 MiB.
+     * Never holds the content in memory: a book can be 60 MB and the heap is 256 MiB.
      */
     TempFile writeTemp(InputStream in);
 
