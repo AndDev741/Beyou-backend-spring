@@ -35,7 +35,7 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>A PDF uploaded from the app is stored ({@code BookFileStore}) and read by {@link #complete}
  * from its file on disk, on a queue of ONE thread of its own. Books are the big jobs (up to 60 MB
- * and 2000 pages), and two of them parsed at once in a 384 MiB heap is how the pod used to be at
+ * and 2000 pages), and two of them parsed at once in a 256 MiB heap is how the pod used to be at
  * risk; links and pasted text keep the two-thread pool and never wait behind a book.
  *
  * <p>{@link #complete} is the one job for stored files, and it is idempotent: a source with no

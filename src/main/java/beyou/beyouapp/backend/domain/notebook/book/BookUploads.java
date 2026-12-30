@@ -19,7 +19,7 @@ import lombok.RequiredArgsConstructor;
  *
  * <p>The upload is copied to disk as it arrives ({@link BookFileStore#writeTemp}) and never read
  * into a {@code byte[]}: the multipart part is already on disk (Undertow spools it), the heap is
- * 384 MiB, and a book can be 60 MB.
+ * 256 MiB, and a book can be 60 MB.
  */
 @Component
 @RequiredArgsConstructor

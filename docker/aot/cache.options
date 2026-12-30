@@ -1,0 +1,17 @@
+# JVM options for the AOT cache (JEP 483 and 514): the app's classes, already parsed and
+# linked, in one file the JVM maps at start. Read by the training stage, by the check in the
+# Dockerfile and by the container's entrypoint, so the three cannot drift apart.
+#
+# A cache that does not match (another JRE, another jar) is ignored with a warning and the app
+# starts the slow way, on about 100 MB more. The Dockerfile's check turns that into a failed
+# build.
+-XX:AOTCache=/app/beyou.aot
+-XX:+UnlockDiagnosticVMOptions
+# Map the file where it was laid out. The default moves it to a random address, which rewrites
+# its pointers, and every page touched that way becomes private memory: measured at 70 MB. The
+# cost is that the class metadata sits at a known address.
+-XX:ArchiveRelocationMode=0
+# Classes only, no machine code. The image is built on a recent CPU and runs on a 2012 one
+# without AVX2, where code compiled for the builder could be an illegal instruction.
+-XX:-AOTAdapterCaching
+-XX:-AOTStubCaching
